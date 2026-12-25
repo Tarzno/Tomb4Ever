@@ -1,0 +1,43 @@
+# What goes to GitHub: only what builds Tomb4Ever (the engine tomb4ever-cli and the app Tomb4Ever.app).
+#
+# This list works the other way round than usual: everything in the project folder stays out, and
+# the lines with "!" let in what belongs there. So a game, a note or a picture dropped into the
+# folder is never uploaded by accident; something new that does belong has to be named here.
+/*
+
+!/.gitignore
+!/LICENSE
+!/README.md
+!/README.txt
+!/run_trle.sh
+!/Images/
+!/Tomb4Plus/
+!/manager/
+
+# Stays out on purpose:
+#   TR_levels/                 the games: their authors' work
+#   resources/                 other people's manuals, sources, Windows files and fonts; the full-size pictures; SaracenOne's
+#                              tomb4_feature_extractor (our own version: manager/Sources/T4PCore/Extractor/) and tomb4_manifest_directory
+#   docs/, tools/, CLAUDE.md   working notes and analysis scripts, not needed to build
+#   .pixi/, pixi.*, .gitattributes   the Python that only tools/ needs
+
+# Build results (Tomb4Plus/build holds the engine and all its numbered builds)
+/Tomb4Plus/build/
+/manager/build/
+/manager/.build/
+
+# The icon's drafts; the icon itself, its source picture and its prompt stay in
+/manager/Resources/icon/candidates/
+
+# Left behind by macOS and Python, in any folder
+.DS_Store
+__pycache__/
+*.pyc
+
+# Game data and savegames, should any ever end up inside the folders let in above
+*.[tT][rR]4
+*.[wW][aA][dD]
+*.[pP][aA][kK]
+[sS][cC][rR][iI][pP][tT]*.[dD][aA][tT]
+[sS][aA][vV][eE][gG][aA][mM][eE].[0-9]*
+[tT][oO][mM][bB]4*.[eE][xX][eE]
