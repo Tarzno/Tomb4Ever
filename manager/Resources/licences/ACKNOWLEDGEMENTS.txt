@@ -1,0 +1,63 @@
+Tomb4Ever for macOS stands on the work of many people. This page names them. The complete notices, with every copyright line and licence text, are under "All Notices".
+
+  WHERE IT COMES FROM
+  -------------------
+
+  * Tomb4Plus by SaracenOne (GPL-3.0): the project this app is a fork of. It adds the level-editor features to TOMB4.
+  * TOMB4 by Troye, with contributions by asasas9500 (GPL-3.0): the open-source reimplementation of the engine of Tomb Raider: The Last Revelation.
+  * This port's own changes - the macOS runtime, the layer that runs TRNG, FLEP and TREP games, and this app - are Copyright (C) 2026 Tarzno and Anthropic Claude, released under GPL-3.0.
+
+  THE PROGRAMS WHOSE BEHAVIOUR IS REBUILT
+  ---------------------------------------
+
+To run the levels as their authors built them, the engine does what these programs do. Their behaviour was read from the files the games ship and from their authors' documentation. With thanks to:
+
+  * Paolone, for Tomb Raider Next Generation (TRNG), its Plugin SDK and NG_Center, and for publishing their sources in 2024.
+  * Lwmte and the FlexiblePatcher project, for FLEP.
+  * The authors of TREP, FURR and eSSe.
+  * The plugin authors: AkyV (AkyVMix01, 02, 03), TokyoSU (TokyoSU, ObjectHelper), ChocolateFan (AODfanChocolateFanTR1, ChocolateFanFlareSFX), Krys (ParticleSystem, FreeClimbing), Jacques Niemand (ClassicInventory), and the authors of the other plugins the games use.
+
+  CODE AND LIBRARIES IN THE ENGINE
+  --------------------------------
+
+    bgfx, bx, bimg              Branimir Karadzic                 BSD-2-Clause
+    astc-encoder                Arm Limited                       Apache-2.0
+    metal-cpp                   Apple Inc.                        Apache-2.0
+    Vulkan headers              The Khronos Group Inc.            Apache-2.0
+    webgpu.h                    "WebGPU native" developers        BSD-3-Clause
+    h264.h                      Turánszki János                   MIT
+    miniaudio                   David Reid                        public domain or MIT-0
+    stb_vorbis, stb_truetype,   Sean Barrett                      MIT or public domain
+      stb_rect_pack
+    SimpleIni                   Brodie Thiesfield                 MIT
+    tiny-json                   Rafa Garcia                       MIT
+    Lua                         Lua.org, PUC-Rio                  MIT
+    Plugin_ParticleSystem       Krys, ChocolateFan                GPL-3.0
+    Plugin_ClassicInventory     Jacques Niemand                   GPL-3.0-or-later
+    FLEP's C patches            the FlexiblePatcher project       GPL-3.0
+    I3DL2 reverb                OpenMPT Project Developers        BSD-3-Clause
+    SDL 3, sdl2-compat          Sam Lantinga                      zlib
+
+  AN INSPIRATION
+  --------------
+
+  * XProger, whose OpenLara showed what an open Tomb Raider engine can be, and who went on to lead the development of Tomb Raider I-III Remastered. No code of OpenLara is used here.
+
+  IN THIS APP
+  -----------
+
+  * The start-up pictures and the app's icon were made with Z-Image Turbo (Tongyi-MAI; the model is under the Apache License 2.0). The model is not part of the app. They are fan art that shows Lara Croft: free to share, not for sale, and not covered by the GPL. Whoever sells copies of this program has to take them out.
+  * The words over them are set in Cinzel, Copyright 2020 The Cinzel Project Authors, under the SIL Open Font License 1.1. Its licence lies beside the font in the app.
+  * The manifest generator is tomb4_feature_extractor, Copyright (c) 2023-4 Saracen, under the MIT License, with this port's changes, rewritten for this app in Swift.
+  * The names, authors and dates of 153 games it knows come from tomb4_manifest_directory, Copyright (c) 2024 Saracen, under the MIT License.
+  * Information about a game (cover, rating, links) comes from trle.net, when you ask for it.
+
+  THE GAMES
+  ---------
+
+The app contains no game data. The custom levels belong to their authors; you play them from your own copies. Nothing of the original Tomb Raider games is included.
+
+  TOMB RAIDER AND LARA CROFT
+  --------------------------
+
+Tomb4Ever for macOS is an unofficial fan project, free of charge. The original game, Tomb Raider: The Last Revelation, was developed by Core Design Ltd. and published by Eidos Interactive. Today Tomb Raider and Lara Croft belong to Crystal Dynamics or its affiliates. The studio is part of Embracer Group's Fellowship Entertainment. This project is not affiliated with, sponsored by, or endorsed by any of these companies.

@@ -89,13 +89,38 @@
 #define W2V_SHIFT	14
 #define MAX_SAMPLES	370
 #define MAX_NGLE_SAMPLES	2048
-#define MAX_DYNAMICS	64
-#define MAX_BUCKETS		300 // TRLE: bumped from 20 to 300
+// TRNG's dynamic-light pool, not tomb4's. Stock tomb4.exe has 32 (its own data
+// listing: "dimensione record 0x18, totale record 0x20 (32)" at ZonaDynamicLights
+// 0x804740) and upstream Tomb4Plus doubled that to 64; the TRNG-patched exe
+// raises it to 127 and relocates the array - `TriggerDynamic` at 0x435BF0 opens
+// `MOV EDI,[TotLuciDinamiche] / CMP EDI,7Fh / JE <full>` and indexes
+// `[EAX*8 + 0xD27968]` with a x3 scale, i.e. 127 records of 24 bytes = 0xBE8,
+// which is exactly the size TRNG registers for the zone at DLL 0x1000909f.
+//
+// It is a behavioural limit, not a comfort setting: every active FLAME_EMITTER2
+// spends a slot EVERY frame, whatever its distance, and Lara's flare is
+// triggered late in the frame. TRBiohazard's "The Castle - Lowerfloors" keeps
+// ~70 emitters burning, so at 64 the pool was always full by the time the flare
+// asked and the flare lit nothing at all - in a level built around dark
+// corridors. See docs/port-changes.md.
+#define MAX_DYNAMICS	127
+#define MAX_BUCKETS		768 // TRLE: bumped from 20 to 300; T4Plus: 768 for texture-heavy NGLE levels (Louvre Galleries uses 524 pages)
 #define BUCKET_VERT_COUNT	8224 // TRLE: increased size (256 * 32 + 32)
 #ifdef LEVEL_EDITOR
 #define MAX_SPARKS 8096 // TRLE: bumped from 256 to 8096 (WARNING: affects RNG)
 #else
-#define MAX_SPARKS 256
+// T4Plus: bumped from 256 to 2048 (WARNING: affects RNG, same caveat as the
+// LEVEL_EDITOR bump above - fine for normal single-player gameplay, which
+// doesn't rely on RNG-stream determinism, but would matter for TAS-style
+// exact replay). Confirmed via T4P_DEBUG_SPARK_POOL_TRACE that the old
+// 256-slot pool, shared by every particle effect in the game, was
+// exhausted within the first second of gameplay in a level with several
+// continuous vapor/smoke emitters, causing GetFreeSpark() to steal
+// slots from whichever effect currently had the least remaining life -
+// visibly thinning out sustained effects like a continuous vapor stream.
+// Must stay a power of two (GetFreeSpark()'s wraparound math uses a
+// bitmask, not modulo).
+#define MAX_SPARKS 2048
 #endif
 #define MALLOC_SIZE	64000000	// TRLE: bumped from 15MB to 64MB 
 #define PARAMETER_MAX_LENGTH 1024
@@ -837,7 +862,7 @@ struct LARA_INFO {
 	int16_t num_crossbow_ammo2;
 	int16_t num_crossbow_ammo3;
 	int8_t beetle_uses;
-	int8_t blindTimer;
+	uint8_t blindTimer;	// without sign, as the exe compares it (0x40CCC0 `jbe`; log 1057)
 	int8_t location;
 	int8_t highest_location;
 	int8_t locationPad;
@@ -1189,7 +1214,12 @@ struct ROPE_STRUCT {
 	PHD_VECTOR Position;
 	int32_t Coords[MAX_ROPE_SEGMENTS][MAX_ROPE_COORDS];
 	int32_t SegmentLength;
-	int32_t Active;
+	// tomb4 has ONE 32-bit `Active` here. FLEP's "Rope drop" (log 754) makes
+	// every access to it 16-bit and keeps a counter in the upper half: 30 for
+	// a rope that still has to drop, counted down while it does. The layout
+	// (and so the record a "Save ropes" game writes) is the same either way.
+	int16_t Active;
+	int16_t DropTimer;
 };
 
 struct PENDULUM {
@@ -1209,7 +1239,26 @@ struct STATS {
 	uint8_t HealthUsed;
 };
 
-#define SAVEGAME_BUFFER_SIZE 15410
+// The one block that holds EVERY visited level's saved data, indexed by the hub
+// table (HubLevels/HubOffsets/HubSizes). It is written to disk verbatim, so this
+// number is the savegame's classic-area size.
+//
+// It was 15410 - stock tomb4's own figure (`SaveGame_220_DatiMoveables`, `DB 15415
+// DUP(?)` in the SDK's data listing of the patched exe). That is too small for a
+// long TRNG game that never resets the hub: TRBiohazard reaches "The Ruins" with
+// five levels already in the block, 14340 bytes used, and that level alone wants
+// 3817 more - 2747 past the end. tomb4 overruns into its rope zone and gets away
+// with it; our globals put `sample_lut` there, so the save shot the sound sample
+// table and the next menu sound took the process down (2026-08-31, log 513).
+//
+// Sized so the whole classic area is exactly what TRNG writes, 32768 bytes: 87
+// bytes of file header + sizeof(LEGACY_SAVEGAME_INFO), which is 457 bytes of
+// fields plus this buffer (the struct is packed, so there is no rounding; a
+// static_assert in savegame.cpp holds the arithmetic). The size is not
+// load-bearing for the real engine, which finds the
+// NG block from the END of the file - and the reader below accepts either size, so
+// saves written before this change still load.
+#define SAVEGAME_BUFFER_SIZE 32224
 
 struct LEGACY_SAVEGAME_LARA_ARM {
 	X32_POINTER frame_base; // Pointer
@@ -1343,7 +1392,7 @@ struct LEGACY_SAVEGAME_LARA_INFO {
 	int16_t num_crossbow_ammo2;
 	int16_t num_crossbow_ammo3;
 	int8_t beetle_uses;
-	int8_t blindTimer;
+	uint8_t blindTimer;	// without sign, as the exe compares it (0x40CCC0 `jbe`; log 1057)
 	int8_t location;
 	int8_t highest_location;
 	int8_t locationPad;
@@ -1700,14 +1749,22 @@ struct INVDRAWITEM {
 	uint32_t mesh_bits;
 };
 
+// One entry per inventory object (newinv.h NUM_INVOBJ - a static_assert in
+// newinv.cpp keeps the two together). tomb4 has 119; the port adds the
+// ClassicInventory plugin-made item slots (log 730). Never saved.
+#define RINGME_OBJLIST_SIZE 136
 struct RINGME {
-	OBJLIST current_object_list[119];
+	OBJLIST current_object_list[RINGME_OBJLIST_SIZE];
 	int32_t ringactive;
 	int32_t objlistmovement;
 	int32_t curobjinlist;
 	int32_t numobjectsinlist;
 };
 
+// These structs only appear in static code tables (never serialized), so they
+// must keep natural alignment: the arm64 macOS linker rejects pointer
+// relocations at unaligned addresses.
+#pragma pack(pop)
 struct COMBINELIST {
 	void(*combine_routine)(int32_t flag);
 	int16_t item1;
@@ -1720,6 +1777,7 @@ struct CUTSEQ_ROUTINES {
 	void(*control_func)();
 	void(*end_func)();
 };
+#pragma pack(push, 1)
 
 struct ACTORME {
 	int32_t offset;
@@ -1807,6 +1865,14 @@ struct FOOTPRINT {
 struct DISPLAYPU {
 	int16_t life;
 	int16_t object_number;
+	// Caption the notifier with the item's inventory name: TRNG flipeffect 48
+	// with (E)=1 in a game whose manifest sets caption_scripted_pickups (Kitten
+	// Adventure). See trng_flipeffect.cpp's flip 48.
+	// Not saved - the notifier is transient state.
+	bool show_name;
+	// The inventory item itself (an INV_ index) where the object does not say it:
+	// ClassicInventory's flipeffect 708 on a plugin-made item. -1 = by the object.
+	int16_t inv_index;
 };
 
 struct GUNSHELL_STRUCT {
@@ -2036,7 +2102,7 @@ struct DEBRIS_STRUCT {
 	uint8_t r;
 	uint8_t g;
 	uint8_t b;
-	uint8_t Pad[2];
+	int16_t vs_stamp;	// +0x32, the exe's padding: FLEP's vertex shader stamps the piece's slot and mesh here (log 898)
 	int32_t color1;
 	int32_t color2;
 	int32_t color3;
@@ -2063,6 +2129,56 @@ struct JEEPINFO {
 	int16_t gear;
 };
 
+// Minecart (TR3-style rideable cart). item->data; layout transcribed from the
+// FLEP plugin's own CARTINFO (the minecart is a FLEP-injected object, not stock
+// TRNG). See game/objects/vehicles/minecart.cpp.
+struct CARTINFO {
+	int32_t Speed;    // fixed-point cart speed (item->speed = Speed>>8)
+	int32_t MidPos;   // floor height under the cart centre
+	int32_t FrontPos; // floor height 256 ahead
+	int32_t TurnX;    // pivot corner X of the current curve
+	int32_t TurnZ;    // pivot corner Z of the current curve
+	int16_t TurnLen;  // accumulated turn angle
+	int16_t TurnRot;  // y_rot at curve entry
+	int16_t YVel;     // vertical velocity (jumps/drops)
+	int16_t Gradient; // MidPos-FrontPos (slope)
+	int8_t Flags;     // bitfield (see minecart.cpp)
+	int8_t StopDelay; // debounce for station stops
+};
+
+// The quad bike of FLEP's plugins (game/objects/vehicles/quadbike.cpp), by its own names; a savegame holds it as it is, 47 bytes.
+struct QUADINFO {
+	int16_t joint_rotation[4]; // the turning wheels, first in the record: the drawing takes them from item->data
+	int32_t Velocity;
+	int16_t FrontRot;
+	int16_t RearRot;
+	int32_t Revs;              // the wheels that spin on the spot
+	int32_t EngineRevs;
+	int16_t track_mesh;        // the exhaust's first sixteen frames
+	int32_t skidoo_turn;
+	int32_t left_fallspeed;
+	int32_t right_fallspeed;
+	int16_t momentum_angle;    // the way it goes, where y_rot is the way it looks
+	int16_t extra_rotation;
+	int32_t pitch;             // the engine's sound
+	uint8_t Flags;
+};
+
+// The submarine of FLEP's plugins (game/objects/vehicles/submarine.cpp), by its own names; a savegame holds it as it is, 28 bytes.
+struct SUBINFO {
+	int16_t joint_rotation[4]; // the turning meshes, first in the record: the drawing takes them from item->data
+	int32_t Vel;
+	int32_t Rot;
+	int32_t RotX;
+	int16_t FanRot;
+	int8_t Flags;
+	int8_t WeaponTimer;
+	int16_t EngineVel[2];
+};
+
+// Static code table with function pointers (never serialized) — needs natural
+// alignment for arm64 macOS pointer relocations (see COMBINELIST above).
+#pragma pack(pop)
 struct PISTOL_DEF {
 	int16_t (*ObjectFunc)();
 	int8_t Draw1Anim2;
@@ -2070,6 +2186,7 @@ struct PISTOL_DEF {
 	int8_t Draw2Anim;
 	int8_t RecoilAnim;
 };
+#pragma pack(push, 1)
 
 struct BINK_STRUCT {
 	int32_t first_pad;
@@ -2086,14 +2203,40 @@ struct LEGACY_SAVEFILE_INFO {
 	int16_t seconds;
 	int16_t days;
 	int32_t num;
+
+	// Everything below feeds the TRNG SavegamePanel= information frame's
+	// ()-placeholders (see game/trng/trng_savegame_panel.cpp). This struct is
+	// the load/save LIST's own in-memory record and is NEVER serialized - the
+	// fields above are read one at a time out of the file header, not as a
+	// block - so extending it is free. GetSaveLoadFiles already reads the whole
+	// LEGACY_SAVEGAME_INFO to validate the checksum and then throws it away;
+	// these are the handful of values the panel needs kept.
+	uint32_t distance;
+	uint8_t secrets;
+	int16_t num_small_medipack;
+	int16_t num_large_medipack;
+	int16_t num_flares;
+	// pistols, uzis, shotgun, crossbow, grenade gun, revolver - the same six
+	// `*_type_carried` bytes, in the same order, that TRNG walks for its
+	// (WEAPONS) placeholder (Tomb_NextGeneration.dll 0x10053ace).
+	int8_t weapons_carried[6];
+	int64_t modified_time;
+	// Listed, but this game refuses to load it: TRNG's tamper copy (chunk
+	// 0x8014) says it was changed outside the game and the script has
+	// SET_BLIND_SAVEGAMES (NGSavegameFileRefused, log 953).
+	int8_t refused;
 };
 
+// Static code table with function pointers (never serialized) — needs natural
+// alignment for arm64 macOS pointer relocations (see COMBINELIST above).
+#pragma pack(pop)
 struct COMMANDLINES {
 	char command[20];
 	bool needs_parameter;
 	void (*code)(char*);
 	char parameter[PARAMETER_MAX_LENGTH];
 };
+#pragma pack(push, 1)
 
 struct CHANGE_STRUCT {
 	int16_t goal_anim_state;
@@ -2330,7 +2473,7 @@ struct WEAPON_INFO {
 	int16_t shot_accuracy;
 	int16_t gun_height;
 	int16_t target_dist;
-	int8_t damage;
+	uint8_t damage;	// without sign (0x44D247 `movzx`; log 1057)
 	int8_t recoil_frame;
 	int8_t flash_time;
 	int8_t draw_frame;
@@ -2389,31 +2532,11 @@ struct TRAIN_STATIC {
 	int16_t zoff;
 };
 
-struct ROOM_DYNAMIC {
-	float x;
-	float y;
-	float z;
-	float r;
-	float g;
-	float b;
-	float falloff;
-	float sqr_falloff;
-	float inv_falloff;
-};
-
 struct SUNLIGHT_STRUCT {
 	FVECTOR vec;
 	float r;
 	float g;
 	float b;
-};
-
-struct POINTLIGHT_STRUCT {
-	FVECTOR vec;
-	float r;
-	float g;
-	float b;
-	float rad;
 };
 
 struct MESH_MAP_TABLE_ENTRY {
@@ -2451,6 +2574,7 @@ enum shadow_mode_enum {
 	SHADOW_MODE_CIRCLE,
 	SHADOW_MODE_PSX_CIRCLE,
 	SHADOW_MODE_PSX_SPRITE,
+	SHADOW_MODE_GAME,			// as the game's own engine draws it (log 739): see EffectiveShadowMode
 	SHADOW_MODE_ENUM_SIZE
 };
 
@@ -2492,8 +2616,7 @@ enum look_transparency_enum {
 enum reverb_enum {
 	REVERB_NULL,
 	REVERB_OFF,
-	REVERB_LARA_ROOM,
-	REVERB_CAMERA_ROOM,
+	REVERB_GAME,     // as the game: its FLEP reverb patch if it has one, else none (log 756)
 	REVERB_ENUM_SIZE
 };
 
@@ -2512,6 +2635,21 @@ enum volumetric_flash_grenades_enum {
 	VOLUMETRIC_FLASH_GRENADES_VOLUMETRIC_ONLY,
 	VOLUMETRIC_FLASH_GRENADES_VOLUMETRIC_AND_FLASH,
 	VOLUMETRIC_FLASH_GRENADES_ENUM_SIZE
+};
+
+// Which renderer draws NG narration/subtitle text.
+//
+// AUTO is the faithful default: the original always draws this text with the
+// level's own classic font page, so a game that BUNDLES a font table gets the
+// classic renderer and its own lettering; a game that ships none (and therefore
+// narrates through a TrueType face anyway) keeps the smooth renderer. The two
+// explicit values are the player's override, for a game whose bundled page is
+// too coarse to read comfortably.
+enum narration_font_enum {
+	NARRATION_FONT_NONE = 0,		// the per-game choice only: none, the general one applies (log 963)
+	NARRATION_FONT_AUTO = 1,
+	NARRATION_FONT_CLASSIC = 2,
+	NARRATION_FONT_TRUETYPE = 3,
 };
 
 struct tomb4_options {	//keep this at the bottom of the file, please
@@ -2535,12 +2673,14 @@ struct tomb4_options {	//keep this at the bottom of the file, please
 	bool combat_cam_tilt;
 	bool hpbar_inv;
 	bool static_lighting;
-	reverb_enum reverb;							//1-> off, 2-> Lara room, 3->camera room
+	reverb_enum reverb;							//1-> off, 2-> as the game (log 756)
 	uint32_t minimum_clip_range;				//value in blocks
 	float GUI_Scale;
 	bool hang_game_thread;
 	pickup_lighting_enum pickup_lighting;		// Chronicles-style shading for inventory objects.
 	volumetric_flash_grenades_enum volumetric_flash_grenades;
+	narration_font_enum narration_font;			//1-> auto (per level), 2-> level's classic font page, 3-> TrueType
+	narration_font_enum narration_font_game;	// the same for THIS game only, 0 = none; [game:<dir>] (log 963)
 };
 
 #define VANILLA_ITEM_COUNT 256

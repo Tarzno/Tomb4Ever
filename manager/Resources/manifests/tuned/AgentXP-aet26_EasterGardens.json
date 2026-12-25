@@ -1,0 +1,1244 @@
+{
+    "global_info": {
+        "manifest_compatibility_version": 1,
+        "game_name": "Easter Gardens",
+        "authors": "AgentXP",
+        "release_date": "03/04/2026",
+        "game_user_dir_name": "AgentXP-aet26_EasterGardens",
+        "trng_version_major": 1,
+        "trng_version_minor": 3,
+        "trng_version_maintainence": 0,
+        "trng_version_build": 7,
+        "trng_version_is_plus": false
+    },
+    "global_level_info": {
+        "font_info": {
+            "narration_classic_font": 1
+        },
+        "gfx_info": {
+            "vapor_info": {
+                "steam_emitters_for_ocb": [
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    }
+                ],
+                "white_smoke_emitters_for_ocb": [
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 128,
+                            "g": 128,
+                            "b": 128
+                        },
+                        "start_time": 10,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 18,
+                        "blending_mode": 10,
+                        "lifetime": -128,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 3,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 0,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 25
+                    },
+                    {
+                        "start_color": {
+                            "r": 23,
+                            "g": 23,
+                            "b": 23
+                        },
+                        "start_time": 10,
+                        "end_color": {
+                            "r": 35,
+                            "g": 35,
+                            "b": 35
+                        },
+                        "end_time": 16,
+                        "blending_mode": 10,
+                        "lifetime": 100,
+                        "size_variation_lower_byte": 79,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 8,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 40,
+                        "horizontal_curve": 0,
+                        "vertical_speed_1": 0,
+                        "vertical_speed_2": 0,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 216,
+                            "g": 216,
+                            "b": 216
+                        },
+                        "start_time": 50,
+                        "end_color": {
+                            "r": 183,
+                            "g": 166,
+                            "b": 155
+                        },
+                        "end_time": -128,
+                        "blending_mode": 2,
+                        "lifetime": -12,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 4,
+                        "rotation": 0,
+                        "flags": 538,
+                        "sprite_id": 21,
+                        "horizontal_speed": 0,
+                        "horizontal_curve": 2,
+                        "vertical_speed_1": 5,
+                        "vertical_speed_2": 10,
+                        "spawn_interval": 105
+                    },
+                    {
+                        "start_color": {
+                            "r": 32,
+                            "g": 32,
+                            "b": 32
+                        },
+                        "start_time": 10,
+                        "end_color": {
+                            "r": 32,
+                            "g": 32,
+                            "b": 32
+                        },
+                        "end_time": 16,
+                        "blending_mode": 10,
+                        "lifetime": 70,
+                        "size_variation_lower_byte": 50,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 4,
+                        "rotation": 0,
+                        "flags": 530,
+                        "sprite_id": 0,
+                        "horizontal_speed": 0,
+                        "horizontal_curve": 0,
+                        "vertical_speed_1": 100,
+                        "vertical_speed_2": 100,
+                        "spawn_interval": 3
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 50,
+                        "end_color": {
+                            "r": 26,
+                            "g": 23,
+                            "b": 21
+                        },
+                        "end_time": 70,
+                        "blending_mode": 2,
+                        "lifetime": 100,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 5,
+                        "rotation": 3,
+                        "flags": 538,
+                        "sprite_id": 15,
+                        "horizontal_speed": 25,
+                        "horizontal_curve": 2,
+                        "vertical_speed_1": -2,
+                        "vertical_speed_2": -3,
+                        "spawn_interval": 105
+                    },
+                    {
+                        "start_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "start_time": 10,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 16,
+                        "blending_mode": 10,
+                        "lifetime": 100,
+                        "size_variation_lower_byte": 79,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 7,
+                        "rotation": 8,
+                        "flags": 34394,
+                        "sprite_id": 2,
+                        "horizontal_speed": 60,
+                        "horizontal_curve": 0,
+                        "vertical_speed_1": 0,
+                        "vertical_speed_2": 0,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 164,
+                            "g": 164,
+                            "b": 40
+                        },
+                        "start_time": 50,
+                        "end_color": {
+                            "r": 219,
+                            "g": 205,
+                            "b": 79
+                        },
+                        "end_time": -128,
+                        "blending_mode": 2,
+                        "lifetime": -12,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 4,
+                        "rotation": 0,
+                        "flags": 33306,
+                        "sprite_id": 20,
+                        "horizontal_speed": 0,
+                        "horizontal_curve": 2,
+                        "vertical_speed_1": 5,
+                        "vertical_speed_2": 10,
+                        "spawn_interval": 105
+                    },
+                    {
+                        "start_color": {
+                            "r": 244,
+                            "g": 193,
+                            "b": 108
+                        },
+                        "start_time": 10,
+                        "end_color": {
+                            "r": 95,
+                            "g": 68,
+                            "b": 31
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": -96,
+                        "size_variation_lower_byte": 79,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 4,
+                        "rotation": 8,
+                        "flags": 33306,
+                        "sprite_id": 15,
+                        "horizontal_speed": 0,
+                        "horizontal_curve": -60,
+                        "vertical_speed_1": 60,
+                        "vertical_speed_2": 50,
+                        "spawn_interval": 10
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 50,
+                        "end_color": {
+                            "r": 17,
+                            "g": 17,
+                            "b": 17
+                        },
+                        "end_time": -128,
+                        "blending_mode": 2,
+                        "lifetime": -12,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 4,
+                        "rotation": 0,
+                        "flags": 33306,
+                        "sprite_id": 20,
+                        "horizontal_speed": 0,
+                        "horizontal_curve": 2,
+                        "vertical_speed_1": 5,
+                        "vertical_speed_2": 10,
+                        "spawn_interval": 105
+                    },
+                    {
+                        "start_color": {
+                            "r": 6,
+                            "g": 6,
+                            "b": 2
+                        },
+                        "start_time": 2,
+                        "end_color": {
+                            "r": 16,
+                            "g": 16,
+                            "b": 5
+                        },
+                        "end_time": -106,
+                        "blending_mode": 2,
+                        "lifetime": -12,
+                        "size_variation_lower_byte": 70,
+                        "size_variation_higher_byte": 60,
+                        "size_multiplier": 6,
+                        "rotation": 2,
+                        "flags": 33306,
+                        "sprite_id": 23,
+                        "horizontal_speed": 1,
+                        "horizontal_curve": 1,
+                        "vertical_speed_1": 100,
+                        "vertical_speed_2": 120,
+                        "spawn_interval": 2
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 50,
+                        "end_color": {
+                            "r": 227,
+                            "g": 214,
+                            "b": 136
+                        },
+                        "end_time": -128,
+                        "blending_mode": 2,
+                        "lifetime": 22,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 5,
+                        "rotation": 1,
+                        "flags": 538,
+                        "sprite_id": 21,
+                        "horizontal_speed": 15,
+                        "horizontal_curve": 2,
+                        "vertical_speed_1": 8,
+                        "vertical_speed_2": 10,
+                        "spawn_interval": 105
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 50,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": -128,
+                        "blending_mode": 2,
+                        "lifetime": -12,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 4,
+                        "rotation": 3,
+                        "flags": 538,
+                        "sprite_id": 21,
+                        "horizontal_speed": 25,
+                        "horizontal_curve": 2,
+                        "vertical_speed_1": 5,
+                        "vertical_speed_2": 10,
+                        "spawn_interval": 105
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    }
+                ],
+                "black_smoke_emitters_for_ocb": [
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 111,
+                            "g": 111,
+                            "b": 111
+                        },
+                        "start_time": 50,
+                        "end_color": {
+                            "r": 250,
+                            "g": 238,
+                            "b": 99
+                        },
+                        "end_time": -128,
+                        "blending_mode": 2,
+                        "lifetime": -12,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 4,
+                        "rotation": 3,
+                        "flags": 538,
+                        "sprite_id": 21,
+                        "horizontal_speed": 25,
+                        "horizontal_curve": 2,
+                        "vertical_speed_1": -15,
+                        "vertical_speed_2": -10,
+                        "spawn_interval": 105
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    },
+                    {
+                        "start_color": {
+                            "r": 0,
+                            "g": 0,
+                            "b": 0
+                        },
+                        "start_time": 8,
+                        "end_color": {
+                            "r": 64,
+                            "g": 64,
+                            "b": 64
+                        },
+                        "end_time": 10,
+                        "blending_mode": 2,
+                        "lifetime": 28,
+                        "size_variation_lower_byte": 128,
+                        "size_variation_higher_byte": 0,
+                        "size_multiplier": 2,
+                        "rotation": 8,
+                        "flags": 538,
+                        "sprite_id": 0,
+                        "horizontal_speed": 2,
+                        "horizontal_curve": 3,
+                        "vertical_speed_1": -8,
+                        "vertical_speed_2": -8,
+                        "spawn_interval": 15
+                    }
+                ]
+            }
+        }
+    }
+}

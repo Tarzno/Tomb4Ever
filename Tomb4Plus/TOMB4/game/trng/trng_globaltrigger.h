@@ -40,6 +40,8 @@ enum NGGlobalTriggerTypes {
 	GT_NO_ACTION_ON_ITEM = 0x0025,
 	GT_COMPLETED_SCALING_ON_ITEM = 0x0026,
 	GT_SELECTED_INVENTORY_ITEM = 0x0027,
+	GT_CREATED_NEW_ITEM = 0x0028,
+	GT_PICKED_UP_ITEM = 0x0029,
 };
 
 #define GTD_IGNORE_HEIGHT 0x40000000
@@ -57,3 +59,28 @@ enum NGGlobalTriggerFlags {
 };
 
 extern bool NGExecuteSingleGlobalTrigger(int32_t global_trigger_id, int32_t selected_inventory_object_id);
+// The key types (GT_GAME_KEY1/2_COMMAND, GT_KEYBOARD_CODE), run by S_UpdateInput on
+// the keys as pressed when the game's own frame armed the read; returns the word.
+extern bool ng_key_global_triggers_armed;
+extern int32_t NGProcessKeyGlobalTriggers(int32_t linput);
+// A plugin's own GT_ event (TRNG service 16, DLL 0x100cb839); true = a record performed.
+extern bool NGDetectedGlobalTriggerEvent(int32_t gt_event, int32_t parameter, bool ignore_parameter);
+// GT_FMV_COMPLETED (type 26): this video has just ended (trng_fmv.cpp, log 1268).
+extern void NGSetLastCompletedFmv(int32_t number);
+// GT_PICKED_UP_ITEM (type 41, TRNG 1.3.1.0): tomb4's pickup routine is called for this object slot (log 1246).
+extern void NGNotifyPickedUpItem(int16_t object_number);
+// GT_USED_INVENTORY_ITEM evaluated at the moment of use (tomb4.exe patch 0x53); true = a trigger performed.
+extern bool NGProcessUsedInventoryItem(int32_t inventory_object_id);
+
+// GT_CREATED_NEW_ITEM (type 40): record every item created at runtime this
+// frame so the GlobalTrigger can fire when one of the watched object slot
+// spawns. CreateItem() is the only path for dynamic spawns (level-placed items
+// never pass through it), so this is exactly TRNG's "new items" set. Reset once
+// per frame at NGFrameStart.
+extern void NGNotifyItemCreated(int16_t item_number);
+extern void NGResetCreatedItemsForFrame();
+extern void NGProcessCreatedItems();   // the end of a pass: each one is the found item, and its events
+// A same-frame reskin (ABC's FLEP coal bolts: CROSSBOW_BOLT -> slot 509/510)
+// records the slot the item was CREATED as, so a GlobalTrigger watching the
+// birth slot still matches. No-op if the item was not created this frame.
+extern void NGNotifyCreatedItemAliasSlot(int16_t item_number, int16_t birth_slot);

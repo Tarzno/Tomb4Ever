@@ -1,4 +1,5 @@
 #pragma once
+#include "legacy_saves.h"
 
 #include "../game/objects.h"
 #include "../game/text.h"
@@ -11,6 +12,32 @@
 #include "../game/lara_states.h"
 
 #define MOD_LEVEL_COUNT 64
+
+// A table with one entry per level of the script, indexed by a level number
+// (log 1050). The classic header counts the levels in a byte, so a script can
+// declare up to 255 of them, and a TRNG script can write any byte into the
+// current level's number (arithmetic's code memory, field 3); this port holds
+// MOD_LEVEL_COUNT levels' worth of records. The extra entry at the end answers
+// for every number past those: it keeps the type's defaults, so such a level
+// has no records of its own - and reads nothing that is not there.
+//
+// MOD_LEVEL_COUNT is already past what the ORIGINAL can run (log 1225): the
+// exe's script scan (0x450D49) writes each level's name number into a table of
+// 40 bytes at 0x7FD1A0 with no bound, and byte 44 is the pointer to the level
+// files' names (0x7FD1CC, read by S_LoadLevelFile 0x474B33). A script with more
+// than 44 entries - the title and 43 levels - finds no level file at all, not
+// even the title's, and neither TRNG nor FLEP moves the table.
+template <typename T, int32_t LEVELS = MOD_LEVEL_COUNT>
+struct T4PLevelTable {
+	T entry[LEVELS + 1];
+
+	T &operator[](int32_t level) {
+		return entry[(uint32_t)level < (uint32_t)LEVELS ? level : LEVELS];
+	}
+	const T &operator[](int32_t level) const {
+		return entry[(uint32_t)level < (uint32_t)LEVELS ? level : LEVELS];
+	}
+};
 
 // 1 - Change object customization ID format.
 #define ENGINE_MANIFEST_VERSION 1
@@ -43,9 +70,24 @@ struct MOD_LEVEL_ENVIRONMENT_INFO {
 	int32_t fog_start_range = DEFAULT_FOG_START_VALUE;
 	int32_t fog_end_range = DEFAULT_FOG_END_VALUE;
 	int32_t far_view = DEFAULT_FAR_VIEW_VALUE;
+	// Log 1030, set from a TRNG script. How far from the camera a fog bulb shows,
+	// in blocks: TRNG puts the level's LevelFarView=, else the WorldFarView=, over
+	// the exe's own 20 at every level start (0 = no TRNG script, the exe's own).
+	int32_t fog_bulb_range = 0;
+	bool fog_range_in_script = false;   // the level has a FogRange= record
 	bool force_train_fog = false;
 	bool disable_distance_limit = false;
 	bool enable_multi_color_fog_bulbs = false;
+	// The two keys of TRNG's fog switch around the additive draw case (log 943):
+	// Customize=CUST_FIX_WATER_FOG_BUG, ENABLED and CUST_FIX_BUGS's
+	// BUGF_TRANSPARENT_WHITE_ON_FOG. Either one leaves a transparent face
+	// unfogged - TransparentFacesUnfogged() (specific/polyinsert.cpp). Set from
+	// the script.
+	bool fix_water_fog_bug = false;
+	bool fix_transparent_white_on_fog = false;
+	// Customize=CUST_SAVE_LOCUST, ENABLED: the locusts go into a savegame
+	// (TRNG's chunk 0x803B; locusts.cpp, log 938). Set from the script.
+	bool save_locusts = false;
 
 	uint32_t room_swamp_flag = 0;
 	uint32_t room_cold_flag = ROOM_COLD;
@@ -68,6 +110,27 @@ struct MOD_LEVEL_FONT_INFO {
 
 	int32_t inventory_item_font_main_color = 0xff808080;
 	int32_t inventory_item_font_fade_color = 0xff101010;
+
+	// PER-GAME override of which renderer draws NG narration/subtitle text.
+	// -1 (omit the key) = let the engine decide, which is what nearly every game
+	// wants: it uses the level's own classic font page when the game BUNDLES a
+	// font table - what the original always does - and the TrueType renderer
+	// when it ships none. 1 forces classic, 0 forces TrueType.
+	//
+	// Above this sits the PLAYER's own setting (config.ini `narration_font`,
+	// 1 auto / 2 classic / 3 truetype), above that their choice for this game
+	// alone ([game:<game_user_dir_name>] `narration_font`, log 963), and above
+	// that T4P_DEBUG_NARRATION_CLASSIC for one run. NGNarrationUsesClassicFont
+	// is the one place that applies the order. Use this field only for a game
+	// where the automatic answer is wrong.
+	int32_t narration_classic_font = -1;
+
+	// Optional TrueType face for NARRATION text (legends/subtitles) only - the
+	// WINDOWS FONT title-card lines keep the level's own authored face. Meant
+	// for levels whose bitmap font page is drawn from a known typeface (MatM's
+	// is ITC Kristen): naming that face here renders the narration in the
+	// bitmap page's source font instead of the WindowsFont face.
+	char* narration_ttf_font = nullptr;
 
 	CHARDEF custom_font_table[CHAR_TABLE_COUNT] = {};
 };
@@ -138,11 +201,38 @@ struct MOD_LEVEL_OBJECT_CUSTOMIZATION {
 
 	uint16_t override_hit_points : 1;
 	uint16_t override_hit_type : 1;
+	// `is_undead` above is a VALUE, not a request: this bit says whether the
+	// level asked for it at all. TRNG's Enemy= command can push it either way -
+	// NEF_ONLY_EXPLODE makes a slot immune to common ammo, NEF_SET_AS_MORTAL
+	// takes that immunity away (which is how a level makes a demigod or Seth
+	// killable) - so "not set" and "set to false" are different answers.
+	uint16_t override_undead : 1;
 
 	uint16_t explode_immediately : 1;
 	uint16_t explode_after_death_animation : 1;
 	uint16_t explosive_death_only : 1;
 	uint16_t hit_type : 2;
+	// TRNG Enemy= NEF_NON_TARGET: exclude the slot from Lara's auto-aim
+	// (honoured in LaraGetNewTarget's baddie scan, larafire.cpp).
+	uint16_t non_target : 1;
+
+	// The RAW Enemy= NEF_ flags word for the slot (0 = no record, and 0xffff
+	// IGNORE is normalised to 0 at parse). TRNG keeps the raw word per slot
+	// (DLL fetch 0x1000281a over the 0x1c-stride record table) and its
+	// explosion-damage patch (Patch 0x142, replacing the stock undead check in
+	// DoGrenadeDamageOnBaddie) tests it directly: 0x8000 = never damaged by
+	// explosions; NEF_SET_AS_MORTAL|NEF_ONLY_EXPLODE|NEF_SET_AS_CREATURE =
+	// explosions damage AND gib regardless of undead/AHMET/baboon exclusions.
+	uint16_t nef_flags = 0;
+	// Enemy= TombFlags: the slot's whole flags word, 0xffff = not given (log 804).
+	uint16_t tomb_flags = 0xffff;
+
+	// The Enemy= EXTRA_ flags word (0 = none). One bit, meaning per slot:
+	// EXTRA_MUTANT_NO_LOCUSTS (MUTANT), EXTRA_TEETH_NO_DAMAGE_ON_WALKING
+	// (TEETH_SPIKES), EXTRA_WRAITH_BURN_LARA (WRAITH1-3) - all value 1. TRNG
+	// keeps it at +0xa of its 0x1c-stride Enemy record and reads it from the
+	// per-slot hooks (log 627).
+	uint16_t enemy_extra_flags = 0;
 
 	int32_t pivot_length = 0;
 	int32_t radius = 10;
@@ -151,9 +241,16 @@ struct MOD_LEVEL_OBJECT_CUSTOMIZATION {
 	int32_t explodable_meshbits = 0;
 
 	int16_t hit_points = 0;
+	// Customize=CUST_ADD_DEATH_ANIMATION: an animation index RELATIVE to the
+	// slot's own animations, for creatures whose control routine has no death
+	// path (SETHA's clamps hit_points to 0 and does nothing else). -1 = none.
+	int16_t death_animation = -1;
 	int16_t damage_1 = 0;
 	int16_t damage_2 = 0;
 	int16_t damage_3 = 0;
+	// Which of the three the level's script set (bit 0 = damage_1 ...): a site
+	// with a constant of its own asks get_game_mod_enemy_damage, log 1033.
+	uint8_t damage_set = 0;
 
 	uint16_t linked_object_1 = 0;
 	uint16_t linked_object_2 = 0;
@@ -261,8 +358,8 @@ struct MOD_LEVEL_STATICS_INFO {
 };
 
 struct MOD_LEVEL_CREATURE_INFO {
-	bool fade_dead_enemies = true;
-	bool small_scorpion_is_poisonous = true;
+	bool fade_dead_enemies = true;   // = the exe: a dead enemy fades (DrawRooms 0x44EB98) and is removed at 128 (0x44EC04, ControlPhase 0x448E73) - log 1184
+	bool small_scorpion_is_poisonous = true;   // with SetupLevelDefaults' levels 0-3 = the exe's rule (0x40F1AE: poison above level 3, 512) - logs 920, 1184
 	int32_t small_scorpion_poison_strength = 512;
 
 	bool use_voncroy_racing_behaviour = false;
@@ -284,8 +381,40 @@ struct MOD_LEVEL_MIRROR_CUSTOMIZATION {
 	T4PlusMirrorDirection plane_direction = T4PlusMirrorDirection::T4_MIR_PLANE_X;
 };
 
+// FLEP "extended smoke emitter" (vapor machine) preset for smoke/steam
+// emitters with OCB 0..14 (populated from gfx_info.vapor_info in the manifest;
+// `present` is false for an entry the manifest does not carry, which falls back
+// to the classic emitter. Until log 914 "spawn_interval <= 0" stood for that,
+// which dropped real presets: the interval is the BYTE mask of the wibble gate,
+// so 0 = a particle every frame and 0x80..0xFF read as negative).  Field names follow the extractor's reads and several
+// are MISNOMERS - the decoded meanings (log 427) are applied at the use site
+// in effect2.cpp: colors are stored B,G,R (so *_color_r is BLUE),
+// horizontal_curve is Friction, size_multiplier is Scalar, rotation is the
+// positive RotAdd base, vertical_speed_1/2 are the Gravity/MaxYvel bases,
+// flags is the SPARKS Flags word verbatim, spawn_interval is the wibble mask.
 struct MOD_LEVEL_VAPOR_CUSTOMIZATION {
-
+	uint8_t start_color_r = 0;
+	uint8_t start_color_g = 0;
+	uint8_t start_color_b = 0;
+	int16_t start_time = 0;
+	uint8_t end_color_r = 0;
+	uint8_t end_color_g = 0;
+	uint8_t end_color_b = 0;
+	int16_t end_time = 0;
+	int16_t blending_mode = 2;
+	int16_t lifetime = 0;
+	int16_t size_variation_lower_byte = 0;
+	int16_t size_variation_higher_byte = 0;
+	int16_t size_multiplier = 1;
+	int16_t rotation = 0;
+	int16_t flags = 0;
+	int16_t sprite_id = 0;
+	int16_t horizontal_speed = 0;
+	int16_t horizontal_curve = 0;
+	int16_t vertical_speed_1 = 0;
+	int16_t vertical_speed_2 = 0;
+	int16_t spawn_interval = 0;
+	bool present = false;
 };
 
 struct MOD_LEVEL_GFX_INFO {
@@ -298,17 +427,26 @@ struct MOD_LEVEL_GFX_INFO {
 
 	MOD_LEVEL_VAPOR_CUSTOMIZATION white_smoke_emitter_customization_for_OCB[MAX_VAPOR_OCB_CUSTOMIZATIONS];
 	MOD_LEVEL_VAPOR_CUSTOMIZATION black_smoke_emitter_customization_for_OCB[MAX_VAPOR_OCB_CUSTOMIZATIONS];
-	MOD_LEVEL_VAPOR_CUSTOMIZATION vapor_emitter_customization_for_OCB[MAX_VAPOR_OCB_CUSTOMIZATIONS];
+	MOD_LEVEL_VAPOR_CUSTOMIZATION steam_emitter_customization_for_OCB[MAX_VAPOR_OCB_CUSTOMIZATIONS];
 };
 
 struct MOD_LEVEL_AUDIO_INFO {
 	bool new_audio_system = false;
-	bool old_cd_trigger_system = true;
+	bool old_cd_trigger_system = true;   // = the exe: a one-shot CD trigger clears IsAtmospherePlaying (0x44BE70, kept by TRNG's exe); TRNG levels set it false - log 1184
+
+	// TRNG's new sound engine (log 940): the long fade-out (a stop, the level
+	// load, Lara's death, a channel's volume) and the short one (a track
+	// replaced on its channel, and the fade-in of every new track), in ms.
+	// TRNG's defaults; Customize=CUST_NEW_SOUND_ENGINE changes them.
+	uint16_t ng_long_fade_ms = 1000;
+	uint16_t ng_short_fade_ms = 300;
 
 	int32_t sample_rate = 22050;
 
+	// Stock tomb4.exe: 105..111 loop, everything else is a one-shot (see
+	// LoadGameModLevelAudioInfo for the TREP-patched form).
 	int16_t first_looped_audio_track = 105;
-	int16_t last_looped_audio_track = 127;
+	int16_t last_looped_audio_track = 111;
 
 	int16_t boat_track = 12;
 	int16_t inside_jeep_track = 98;
@@ -375,6 +513,36 @@ struct MOD_LEVEL_BAR_INFO {
 	uint32_t y;
 	uint32_t width;
 	uint32_t height;
+	// The stock engine does not place the health bar at a fixed (8,8): it
+	// passes `font_height >> 2` for BOTH arguments of DoBar (tomb4.exe
+	// 0x47B59F, `MOV ECX,[AltezzaRigaCaratteri]; SAR ECX,2`), and DoBar reads
+	// CordX in 640-units but CordY in PIXELS (0x47AF60: CordX and the sizes
+	// are multiplied by the screen scale, CordY is added raw). font_height is
+	// (H-1)*0.075 px, so the bar sits at x = ((H-1)*0.075)>>2 UNITS and
+	// y = the same number of PIXELS - i.e. x drifts inward with resolution
+	// (8 at 480 lines, 20 at 1080) while y stays ~9 units. TRNG keeps this
+	// (patch 0xBB only overrides a coordinate the level's CUST_BAR sets).
+	// True = "use that live formula"; cleared when the manifest or a
+	// CUST_BAR line gives an explicit x / y. The health, sprint and air bar
+	// read it (the last two since log 986: x = 490 - (font_height >> 2)
+	// units, y = font_height >> 2 resp. 3/4 of it in pixels). An explicit y
+	// is in 480-units and becomes pixels as TRNG's OrgYUpdated, H / 480
+	// truncated (drawbars.cpp BarOrgYPixels).
+	bool stock_x = true;
+	bool stock_y = true;
+	// The manifest gave this bar rect colours of its own: DoBarCustom draws
+	// them. Without it the bar is drawn as the game's exe draws it (log 752).
+	bool manifest_colors = false;
+	// Customize=CUST_BAR's two colours as DoBar gets them (6th and 7th
+	// argument). TRNG writes them over the exe's operands at level load
+	// (0x100b930a): IdColor1 is the MAIN colour = the 7th argument, IdColor2
+	// the 6th.
+	bool ng_colors = false;
+	uint32_t ng_c1 = 0xFF000000;
+	uint32_t ng_c2 = 0xFF000000;
+	// FBAR_SOUND_BAR_ANIM: tomb4's DoSlider in DoBar's place, with this mask colour (log 1232).
+	bool ng_slider = false;
+	uint32_t ng_slider_mask = 0;
 };
 
 struct MOD_LEVEL_BARS_INFO {
@@ -409,16 +577,19 @@ struct MOD_LEVEL_LARA_INFO {
 	int32_t pigtail_right_y = -48;
 	int32_t pigtail_right_z = -50;
 
-	int32_t crawlspace_jump_animation = 421;
+	int32_t crawlspace_jump_animation = -1;   // was 421: stock has no crawlspace jump; a manifest or FLEP's patch gives one (log 739)
 	int32_t crawlspace_jump_pit_deepness_threshold = (HALF_BLOCK_SIZE + CLICK_SIZE);
 
 	bool use_tr5_swimming_collision = false;
+	// TRNG `Customize= CUST_DISABLE_FORCING_ANIM_96` (patch 0x63): a shimmy that can go no further does not put Lara
+	// back on the hanging animation (log 1055).
+	bool disable_forcing_anim_96 = false;
 	bool disable_hardcoded_breath_sound = false;
 
 	int32_t ledge_to_jump_state = -1;
 	int32_t ledge_to_down_state = -1;
 
-	bool use_look_transparency = true;
+	bool use_look_transparency = true;   // = the exe's LOOK fade (0x41D0C0; Gold.exe / Himalayan jump over it, log 1086) - log 1184
 };
 
 struct TRNG_ENGINE_VERSION {
@@ -434,9 +605,12 @@ struct MOD_GLOBAL_INFO {
 	char *game_name = nullptr;
 	char *authors = nullptr;
 	char *game_user_dir_name = nullptr;
+	// The patched exe to read FLEP patches from, for a game that carries them
+	// inside its exe. Opt-in per game: see trng_flep_image.h.
+	char *flep_exe_file = nullptr;
 
 	uint32_t tr_engine_version = 4;
-	bool tr_level_editor = true;
+	bool tr_level_editor = true;   // which exe the game is: the level editor's (every installed game), not the retail one - logs 1079, 1184
 	bool tr_times_exclusive = false;
 	bool tr_use_adpcm_audio = false;
 
@@ -454,7 +628,7 @@ struct MOD_GLOBAL_INFO {
 	bool trng_pushable_extended_ocb = false; // TRNG (climable pushables)
 	bool trng_switch_extended_ocb = false; // TRNG (custom switch animations)
 	bool trng_hack_allow_meshes_with_exactly_256_vertices = false; // TRNG seems to have a special hack which allows meshes of 256 verticies
-	bool trng_advanced_block_raising_behaviour = true;
+	bool trng_advanced_block_raising_behaviour = true;   // upstream's carry; outside TRNG games ruled in log 1069 (MovableBlockCollision) - log 1184
 	bool trng_pushables_have_gravity = false;
 	bool trng_legacy_ng_trigger_behaviour = false;
 
@@ -465,20 +639,26 @@ struct MOD_GLOBAL_INFO {
 	bool tomo_swap_whitelight_for_teleporter = false;
 
 	// Patcher Bug Fixes
-	bool grenades_damage_lara = true;
-	bool spinning_debris = true;
-	bool fix_rope_glitch = true;
+	// "Patcher Bug Fixes" (upstream da3b5fbf): the first two are switches to turn the EXE's behaviour off, true = the exe
+	// (log 1184); the rest are upstream changes, ruled on in logs 739 and 1183.
+	bool grenades_damage_lara = true;   // = the exe: the blast hurts Lara (ControlGrenade 0x429C28: intelligent || slot 0)
+	bool spinning_debris = true;   // = the exe: UpdateDebris 0x432DC0 turns every piece and slows it under water; TriggerDebris 0x432D0E
+	bool fix_rope_glitch = false;   // was true: the exe has the glitch, FLEP's patch is detected (log 739)
 	bool fix_lara_small_switch_rotation = true;
 	bool fix_lara_hands_free_flipeffect_bugs = true;
 
-	bool show_logo_in_title = true;
+	bool show_logo_in_title = true;   // = the exe: the title draws the logo (0x488ED0) - log 1184
 	bool show_lara_in_title = false;
-	uint16_t max_particles = 256;
+	uint16_t max_particles = 2048; // must stay a power of two, and <= MAX_SPARKS (see types.h)
 };
 
 struct MOD_EQUIPMENT_MODIFIER {
 	int32_t object_id = -1;
 	int32_t amount = -1;
+	// A TRNG script's Equipment= record: `amount` is the record's word as
+	// written and TRNG's own routine applies it (NGApplyEquipment). A manifest
+	// entry leaves this false and sets the count directly, as before.
+	bool trng_equipment = false;
 };
 
 struct MOD_LEVEL_STAT_INFO {
@@ -502,16 +682,18 @@ struct MOD_LEVEL_STRINGS_OVERWRITE_INFO {
 	MOD_LEVEL_LOCALIZED_STRINGS_OVERWRITE_INFO *localized_strings_info;
 };
 
+#define DEFAULT_FLARE_LIFETIME_IN_TICKS (30 * 30)
+
 struct MOD_LEVEL_FLARE_INFO {
 	uint8_t light_color_r = 128;
 	uint8_t light_color_g = 192;
 	uint8_t light_color_b = 0;
-	int32_t flare_lifetime_in_ticks = 30 * 30;
+	int32_t flare_lifetime_in_ticks = DEFAULT_FLARE_LIFETIME_IN_TICKS;
 	int32_t light_intensity = 16;
 	bool has_sparks = false;
-	bool has_fire = false; // Unimplemented
+	bool has_fire = false;
 	bool sparks_include_smoke = false;
-	bool has_glow = false; // Unimplemented
+	bool has_glow = false;
 	bool flat_light = false;
 };
 
@@ -550,7 +732,37 @@ struct MOD_LEVEL_AMMO_INFO {
 	int16_t trng_effect = -1;
 };
 
+// TRNG `Customize=CUST_WEAPON` (logs 627, 948): the script words TRNG's level
+// load writes into the weapon tables, per weapon_types index, as the script
+// holds them. -1 = "IGNORE, keep stock" (the script word 0xffff: no other word
+// stores as -1). Applied to the live weapons[] table and PistolTable from stock
+// copies at every level start (NGApplyWeaponCustomization), so a level without
+// the command plays stock. Where each lands is the DLL's map (0x100b989e), see
+// there - it differs between the two-gun and the one-gun weapons.
+struct MOD_LEVEL_WEAPON_CUSTOMIZATION {
+	int16_t sound_for_shot = -1;       // WEAPON_INFO::sample_num
+	int16_t frames_for_recharge = -1;  // WEAPON_INFO::recoil_frame (pistols, revolver, uzi only)
+	int16_t durate_flash = -1;         // WEAPON_INFO::flash_time
+	int16_t max_distance_for_aiming = -1; // in SECTORS: WEAPON_INFO::target_dist = it << 10
+	int16_t frame_to_take_weapon = -1; // WEAPON_INFO::draw_frame (one-gun) / PistolTable Draw2Anim (two-gun)
+	int16_t random = -1;               // WEAPON_INFO::shot_accuracy
+	int16_t v_position_of_weapon = -1; // WEAPON_INFO::gun_height
+	int16_t unknown = -1;              // the manual's "Unknown" field: WEAPON_INFO::aim_speed
+	int16_t frame_counter = -1;        // PistolTable Draw1Anim2 (two-gun only)
+	int16_t frame_min_range = -1;      // PistolTable Draw1Anim (two-gun only)
+	int16_t frame_max_range = -1;      // PistolTable RecoilAnim (two-gun only)
+	// Read while the game runs, not written into a table (log 1223):
+	int16_t flags = -1;                // WEAP_ flags: 1 one shot a press, 2 no change to pistols when empty
+	int16_t frame_to_let_weapon = -1;  // the frame undraw_shotgun stows the gun at (shotgun, grenade gun, crossbow; stock 21)
+	int16_t orig_x = -1;               // crossbow / grenade gun: added to the projectile's start in Lara's
+	int16_t orig_y = -1;               //   right hand (the script's word can never be -1: that is IGNORE,
+	int16_t orig_z = -1;               //   so -1 reads as 0 here)
+	int16_t orig_orient = -1;          // crossbow / grenade gun: added to the projectile's heading
+};
+
 struct MOD_LEVEL_WEAPON_INFO {
+	MOD_LEVEL_WEAPON_CUSTOMIZATION weapon_customization[9];
+
 	MOD_LEVEL_AMMO_INFO pistol_ammo_info;
 	MOD_LEVEL_AMMO_INFO uzi_ammo_info;
 
@@ -568,20 +780,70 @@ struct MOD_LEVEL_WEAPON_INFO {
 	MOD_LEVEL_AMMO_INFO six_shooter_ammo_info;
 };
 
+// TRNG CUST_SET_STILL_COLLISION flag bits (see MOD_LEVEL_MISC_INFO::still_collision_flags).
+#define COLL_STATICS          0x0001
+#define COLL_DOORS            0x0002
+#define COLL_ANIMATINGS       0x0004
+#define COLL_PANELS           0x0008
+#define COLL_VEHICLES         0x0010
+#define COLL_FAKE_WALLS       0x0020
+#define COLL_STOP_ON_45_DEGREES 0x0040
+#define COLL_FAST_TURNING     0x0080
+#define COLL_NO_SPLAT         0x0200
+#define COLL_NO_SLIDING       0x0400
+
 struct MOD_LEVEL_MISC_INFO {
 	T4POverrideFogMode override_fog_mode = T4P_FOG_DEFAULT;
+	// TRNG `PreserveInventory=ENABLED` (NG level-flags bit 0x80,
+	// fngl_PreserveInventory): a ResetHUB leaving THIS level keeps Lara's
+	// puzzle/key/pickup/examine items instead of zeroing them (log 624).
+	bool preserve_inventory = false;
 
 	T4PWeatherType rain_type = T4P_WEATHER_DISABLED;
 	T4PWeatherType snow_type = T4P_WEATHER_DISABLED;
 
 	bool draw_legend_on_flyby = false;
+	// TRNG CUST_ESCAPE_FLY_CAMERA / CUST_PAUSE_FLY_CAMERA (log 1213): a key that
+	// ends the running fly-by, and one that holds it while it is down. The keys
+	// are DirectInput codes; Escape and P when the script says IGNORE.
+	bool flyby_escape = false;
+	uint16_t flyby_escape_key = 0x01;
+	bool flyby_pause = false;
+	uint16_t flyby_pause_key = 0x19;
 	int32_t legend_timer = 150;
 	bool lara_impales_on_spikes = false;
 	bool enable_ricochet_sound_effect = false;
+	// Print the item's inventory name under the pickup shown by TRNG's flipeffect 48
+	// with (E)=1. No engine or plugin code of the original does it (logs 471, 473;
+	// Paolone's source, log 1024); a frame of Kitten Adventure's bonus level shows it
+	// (log 474), so that game's manifest asks for it. The other games' authors print
+	// the names themselves where they want them - Goddess of Time's merchant.
+	bool caption_scripted_pickups = false;
 	bool enable_smashing_and_killing_rolling_balls = false;
 	bool enable_standing_pushables = false;
 	bool darts_poison_fix = false;
 	bool disable_motorbike_headlights = false;
+	// TRNG CUST_SET_STILL_COLLISION: a bitmask of COLL_ flags (COLL_STATICS 0x1,
+	// COLL_DOORS 0x2, ...) that make Lara stop/splat against those object classes
+	// instead of sliding around them. 0 = off (vanilla sliding). See collide.cpp.
+	int32_t still_collision_flags = 0;
+	// TRNG CUST_SET_STILL_COLLISION's second field, "LowerHeight": how far an
+	// obstacle's collision-box TOP must rise above Lara's FEET before the wall
+	// stop applies. Below it TRNG falls back to the vanilla sliding push, so a
+	// board she brushes with her shins does not read as an impassable wall.
+	// `IGNORE` in the script means this default. Transcribed from
+	// Tomb_NextGeneration.dll: the settings block is `*[0x10269a65] + 0xB1B`
+	// (+0 flags, +2 LowerHeight, +4 per-slot bytes); the default 300 is written
+	// at 0x100ba58d, and the runtime test at 0x100c7223 is
+	//     (lara_item->pos.y_pos - box_world_ymin) >= LowerHeight
+	// with a COLL_NO_SLIDING (0x400) override just below it at 0x100c7255.
+	int32_t still_collision_lower_height = 300;
+	// TRNG `Customize= CUST_SET_INV_ITEM, <slot>`: the object slots this level
+	// marks INVARIABLE - "items that will remain in the inventory after it is
+	// used, like the Binoculars" (manual p. 286). One flag per OBJECT SLOT, so
+	// the array is exactly as large as the thing it indexes and a level may
+	// write as many Customize lines as it likes. Read by remove_inventory_item().
+	bool invariable_inventory_slot[NUMBER_OBJECTS] = { false };
 	bool always_exit_from_statistics_screen = false;
 	// Fix for a fallthrough bug which will vertically warp Lara to the top of a water room
 	// if she jumps into it from below. Disabled by default here since certain custom levels
@@ -630,15 +892,27 @@ struct MOD_LEVEL_INFO {
 struct GAME_MOD_CONFIG {
 	MOD_GLOBAL_INFO global_info;
 
-	MOD_LEVEL_INFO level_info[MOD_LEVEL_COUNT];
+	T4PLevelTable<MOD_LEVEL_INFO> level_info;
 };
 
 extern GAME_MOD_CONFIG game_mod_config;
 
 extern void setup_custom_slots_for_level(int32_t level, OBJECT_INFO* current_object_info_array);
 extern void assign_slot_for_level(int32_t level, int32_t dest_slot, int32_t src_slot);
+// A reassigned slot's OWN anim_index as the level loaded it (-1 if the slot is not reassigned).
+extern int32_t T4PlusGetAssignedSlotOwnAnimIndex(int32_t slot);
 
 extern void T4PlusSetupObjectsForLevel(int32_t level, OBJECT_INFO* current_object_info_array);
+// Slots whose savegame bits an Enemy= record changed - NEF_SET_AS_CREATURE
+// (log 803) or TombFlags (log 804).
+extern int32_t T4PlusEnemyChangedSlotCount();
+extern bool T4PlusIsEnemyChangedSlot(int32_t slot);
+#if T4P_LEGACY_SAVES
+extern void T4PlusEnemyChangedSlotsUseStockBits(bool stock);
+#endif
+// The script took save_position away from a slot that has it in the engine:
+// the port carries such an item's position in private chunk 0x846A.
+extern bool T4PlusEnemySlotLostSavePosition(int32_t slot);
 
 extern MOD_GLOBAL_INFO *get_game_mod_global_info();
 
@@ -660,8 +934,13 @@ extern MOD_LEVEL_STATICS_INFO* get_game_mod_level_statics_info(int32_t level);
 extern MOD_LEVEL_AMMO_INFO *get_game_mod_current_lara_ammo_info(MOD_LEVEL_WEAPON_INFO *weapon_info);
 
 extern MOD_LEVEL_OBJECT_CUSTOMIZATION *get_game_mod_level_object_customization_for_slot(int32_t level, int32_t slot);
+// The current level's Enemy= damage `field` (1..3) of a slot, or `stock` when
+// its script sets none.
+extern int16_t get_game_mod_enemy_damage(int32_t slot, int32_t field, int16_t stock);
 
 extern bool LoadGameModConfigFirstPass();
+// The folder of every game's saves folder: <data folder>/game_data/, or config.ini's [paths] game_data (log 1278).
+extern std::string T4PGameDataRoot(std::string* problem);
 extern void LoadGameModConfigSecondPass();
 
 extern void T4PlusLevelReset();

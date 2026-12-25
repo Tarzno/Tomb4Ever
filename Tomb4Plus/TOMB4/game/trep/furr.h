@@ -1,14 +1,19 @@
 #pragma once
 #include "../../global/types.h"
 
-#define LAST_FURR_FLIPEFFECT 512
+// The exe's table has 1024 slots (0xC13000, the one-shot stub behind it): flipeffects 47..1070. A floor
+// trigger can name one up to 1023; The Jerusalem Project's go to 546 (log 1299: this was 512).
 #define FIRST_FURR_FLIPEFFECT 47
+#define LAST_FURR_FLIPEFFECT (FIRST_FURR_FLIPEFFECT + 1024)
+// Their one-shot flags are bytes 0..0x1FF of TREP's block, byte n - 47 for flipeffect n. From 559 on a flag
+// lies among the block's other fields, as in the exe (furr_oneshot_get).
+#define FURR_ONESHOT_END (FIRST_FURR_FLIPEFFECT + 0x200)
 
 #define MAX_FURR_COMMANDS 4096
 
-extern int8_t furr_oneshot_buffer[LAST_FURR_FLIPEFFECT];
+extern uint8_t furr_oneshot_buffer[FURR_ONESHOT_END];   // by flipeffect number; a counter in T4Larson's exes
 
-enum FURROpcode {
+enum FURROpcode : int32_t {
 	FURR_ONESHOT = 0,
 	FURR_EQUIP,
 	FURR_HOLSTER_WEAPONS,
@@ -154,22 +159,67 @@ enum FURROpcode {
 	FURR_BYTE_IF_NOT, // !=
 	FURR_BYTE_IF_GT, // >
 	FURR_BYTE_IF_LT, // <
-	FURR_BYTE_IF_ELT, // >=
-	FURR_BYTE_IF_EGT, // <=
+	FURR_BYTE_IF_ELT, // <=   (the syntax files' order: =, !=, >, <, <=, >=)
+	FURR_BYTE_IF_EGT, // >=
 
 	FURR_WORD_IF_EQL, // ==
 	FURR_WORD_IF_NOT, // !=
 	FURR_WORD_IF_GT, // >
 	FURR_WORD_IF_LT, // <
-	FURR_WORD_IF_ELT, // >=
-	FURR_WORD_IF_EGT, // <=
+	FURR_WORD_IF_ELT, // <=   (the syntax files' order: =, !=, >, <, <=, >=)
+	FURR_WORD_IF_EGT, // >=
 
 	FURR_DWORD_IF_EQL, // ==
 	FURR_DWORD_IF_NOT, // !=
 	FURR_DWORD_IF_GT, // >
 	FURR_DWORD_IF_LT, // <
-	FURR_DWORD_IF_ELT, // >=
-	FURR_DWORD_IF_EGT, // <=
+	FURR_DWORD_IF_ELT, // <=   (the syntax files' order: =, !=, >, <, <=, >=)
+	FURR_DWORD_IF_EGT, // >=
+
+	// Log 1299: T4Larson's commands, most of them in the final TREP too. The conditionals (IF_ACTIVE,
+	// _AND_POS_X>=, _OR_ROOM ...) have no number here: furr_condition_token.
+	FURR_CHANGE_POSITION,
+	FURR_TRIGGER,
+	FURR_TRIGGER_OS,
+	FURR_ANTITRIGGER,
+	FURR_FLYBY_START,
+	FURR_FLYBY_STOP,
+	FURR_FLIPMAP,
+	FURR_FLIPON,
+	FURR_FLIPOFF,
+	FURR_IFTRIGGERED_TRIGGER,
+	FURR_IFACTIVE_TRIGGER,
+	FURR_IFTRIGGERED_ANTITRIGGER,
+	FURR_IFACTIVE_ANTITRIGGER,
+	FURR_DEC_ONESHOT,
+	FURR_INC_ONESHOT,
+	FURR_THEN_DEC_ONESHOT,
+	FURR_THEN_INC_ONESHOT,
+	FURR_ELSE,
+	FURR_THEN_CALL_FE,
+	FURR_THEN_RETURN,
+	FURR_CALL_FE,
+	FURR_THEN_TRIGGER,
+	FURR_THEN_TRIGGER_OS,
+	FURR_THEN_ANTITRIGGER,
+	FURR_SET_MOVIEBARS,
+	FURR_PLAY_ITEM_ANIM,
+	FURR_PLAY_ITEM_FRAME,
+	FURR_SET_ITEM_STATE,
+	FURR_SET_ITEM_NEXTSTATE,
+	FURR_PLAY_SOUNDTRACK_LOOP,
+	FURR_LOAD_LEVEL_POS,
+	FURR_SET_HANDMESH,
+	FURR_START_SCROLLER,
+	FURR_REMOVE_PUZZLECOMBO,
+	FURR_STORE_WEAPONS,
+	FURR_STORE_AMMO,
+	FURR_RESTORE_WEAPONS,
+	FURR_RESTORE_AMMO,
+	FURR_TRY_MOVETO_LARA,
+	FURR_SET_CWBEETLE_COUNTER,
+	FURR_REMOVE_CWBEETLE,
+	FURR_SHOW_TITLE_LOGO,
 
 	FURR_OPCODE_COUNT
 };
@@ -194,6 +244,7 @@ struct FURRParameters {
 
 	int32_t first_parameter = 0;
 	int32_t second_parameter = 0;
+	int32_t third_parameter = 0;
 };
 
 struct FURRDataTable {
@@ -205,6 +256,7 @@ extern FURRDataTable furr_data_table[];
 
 struct FURRFlipeffectTable {
 	int32_t size = 0;
+	int32_t capacity = 0;   // tokens allocated; furr_add_flipeffect_token stops there
 	int32_t *tokens = nullptr;
 };
 
@@ -212,7 +264,33 @@ extern int32_t furr_get_arg_count_for_opcode(const FURROpcode opcode);
 extern int32_t furr_get_opcode_for_command_string(const char* command_name);
 
 extern void furr_clear_oneshot_buffer();
+
+// TREP's saved state beyond the one-shot flags (log 785) - see furr.cpp.
+#define TREP_BAR_FULL 5000
+extern int32_t trep_bar_value;
+extern uint8_t trep_bar_on;
+extern uint8_t trep_weather;
+extern int32_t trep_bar_fall, trep_bar_rise, trep_bar_damage;
+extern uint32_t trep_bar_colour_main, trep_bar_colour_back;
+extern void TrepStateResetAtTitle();
+extern void TrepWeatherApply();
+extern void TrepWeatherSet(uint8_t weather);   // CHANGE_WEATHER: 0 is off (log 889)
+extern void TrepBlockRawFromSave(const uint8_t *buffer, size_t size);
+extern int32_t furr_take_pending_end();          // what ControlPhase returns: 2 LOAD_GAME / SHOW_INVENTORY chose a save (log 889), 1 the pause menu's "Exit to Title" (log 1322)
+extern void TrepBarFrame();
+extern int32_t FurrTriggeredFlipeffect(int32_t id);
 extern void furr_execute_furr_flipeffect(int32_t id);
+extern void furr_run_triggered(int32_t id);        // the flipeffect a trigger left running, once a frame
+extern void furr_run_from_animation(int32_t id);   // an animation command's
+extern bool furr_has_flipeffects();                // the manifest brought some
+extern bool furr_saves_exe_layout();               // trepsave.N as the exe writes it (T4Larson's games)
+extern void TrepBlockToSave(uint8_t *buffer, size_t size);
+extern uint8_t trep_title_logo;                    // SHOW_TITLE_LOGO: 1, then the logo's alpha (trep_extras.cpp)
+extern int32_t TrepDiaryCount();                   // ADD_DIARY's list (log 1300)
+extern int32_t TrepDiaryPage();
+extern void TrepDiarySetPage(int32_t page);
+extern int32_t TrepDiaryEntry(int32_t page);
+extern void furr_debug_test_frame();   // T4P_DEBUG_FURR_TEST (log 889)
 extern void furr_allocate_flipeffect_buffer(int32_t flipeffect_id, int32_t size);
 extern void furr_free_all_flipeffect_buffers();
 extern void furr_add_flipeffect_token(int32_t flipeffect_id, int32_t token);

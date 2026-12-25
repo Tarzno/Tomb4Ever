@@ -14,6 +14,7 @@ extern float lara_joint_matrices[180];
 extern int32_t LaraNodeAmbient[2];
 extern int32_t bLaraUnderWater;
 extern uint8_t LaraNodeUnderwater[15];
+extern uint8_t LaraNodeInRain[15];
 extern int8_t SkinVertNums[40][12];
 extern int8_t ScratchVertNums[40][12];
 extern int8_t HairRotScratchVertNums[5][12];

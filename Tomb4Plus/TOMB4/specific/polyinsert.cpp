@@ -10,7 +10,9 @@
 #include "clipping.h"
 #include "../game/newinv.h"
 #include "../game/camera.h"
+#include "../game/trng/trng_weather.h"   // NGGetFogBulbRange (flipeffect 226)
 #include "../game/effects.h"
+#include "../game/control.h"   // GlobalCounter
 #include "texture.h"
 #include "3dmath.h"
 #include "winmain.h"
@@ -20,8 +22,22 @@
 #include "bgfx.h"
 #include "platform.h"
 #include "../game/trng/trng_extra_state.h"
+#include "../game/trng/trng_flep_image.h"
+#include "../game/trng/trng_flep_patches.h"
+#include "../game/trng/trng_script_parser.h"
+#include "../game/trng/trng.h"
+#include "../game/trep/esse.h"   // EsseVolumetric (log 905)
+#include <vector>
 
 GFXTLBUMPVERTEX XYUVClipperBuffer[MAXIMUM_CLIPPER_BUFFER_SIZE];
+// TEMP DEBUG (dangling-crate cut repro): 0 = off; 1 = armed for a static's
+// mesh; 1000+N = armed for room N's mesh. When armed, the poly insert
+// functions log each face whose screen bbox touches the region of interest.
+int32_t g_t4p_dbg_dump_static_faces = 0;
+
+static bool t4p_dbg_face_in_box(float sxmin, float sxmax, float symin, float symax) {
+	return sxmax >= 650.0F && sxmin <= 1450.0F && symax >= 230.0F && symin <= 560.0F;
+}
 GFXTLBUMPVERTEX zClipperBuffer[MAXIMUM_CLIPPER_BUFFER_SIZE];
 
 FOGBULB_STRUCT FogBulbs[MAXIMUM_LEVEL_FOGBULBS];
@@ -49,10 +65,51 @@ static int32_t rgb80h = 0x808080;
 static int32_t rgbmask = 0xFFFFFFFF;
 static int32_t zero = 0;
 
+// AddTriClippedSorted 0x481D16 / AddQuadClippedSorted 0x4823D1: a type-2 face
+// skips OmniFog. FLEP's blending-modes patch replaces that one compare with a
+// chain over its own types (read from the image, log 735). Type 5 was already
+// exempt in this codebase and stays so.
+static bool DrawtypeSkipsVolumetricFog(int32_t drawtype) {
+	if (drawtype == 2 || drawtype == 5)
+		return true;
+	return drawtype > 0 && drawtype < 16 && ((NGFlepExePatches()->blend_nofog_mask >> drawtype) & 1);
+}
+
 void HWR_DrawSortList(GFXTLBUMPVERTEX* info, int16_t num_verts, int16_t texture, int16_t type) {
 }
 
 void DrawSortList() {
+}
+
+// tomb4's Val_FloatMaxDistanceFogBulb (0x4A7374): a fog bulb farther than this
+// (squared) from the camera is skipped. Stock 20480^2. Plugin_Fog stores its own
+// value there at start-up (16384^2 in Easter Gardens) - read out of the plugin's
+// DLL, and only where the plugin actually runs (its CB_INIT_LEVEL comes after the
+// following). TRNG stores its own at every level start (ModificaFogBulbDistance,
+// log 1030): the level's LevelFarView=, else the script's WorldFarView=, so in a
+// TRNG game a bulb shows as far as the scenery does - until flipeffect 226.
+static float FogBulbMaxDistanceSq() {
+	int32_t blocks;
+	if (NGGetFogBulbRange(&blocks))
+		return SQUARE(float(blocks) * float(BLOCK_SIZE));
+
+	static int32_t cached_level = -1;
+	static float max_sq = 419430400.0f;
+
+	if (cached_level != gfCurrentLevel) {
+		cached_level = gfCurrentLevel;
+		max_sq = NGFlepExePatches()->fog_bulb_max_distance_sq;   // the exe's own constant, hand patches included (log 784)
+		blocks = get_game_mod_level_environment_info(gfCurrentLevel)->fog_bulb_range;
+		if (blocks > 0)
+			max_sq = SQUARE(float(blocks) * float(BLOCK_SIZE));
+		float v;
+		if (NGLevelPluginIsLoaded("Plugin_Fog") && NGReadPluginFloatStore("Plugin_Fog.dll", 0x4A7374, &v) && v > 0.0f) {
+			max_sq = v;
+			NGLog(NG_LOG_TYPE_PRINT, "Plugin_Fog: fog bulbs drawn up to %.0f units from the camera (stock 20480)", sqrtf(v));
+		}
+	}
+
+	return max_sq;
 }
 
 void CreateFogPos(FOGBULB_STRUCT* FogBulb) {
@@ -69,7 +126,7 @@ void CreateFogPos(FOGBULB_STRUCT* FogBulb) {
 		d.z = FogBulb->WorldPos.z - camera.pos.z;
 		dist = SQUARE(d.x) + SQUARE(d.y) + SQUARE(d.z);
 
-		if (dist > 0x19000000)
+		if (dist > FogBulbMaxDistanceSq())
 			FogBulb->inRange = 0;
 		else {
 			FogBulb->inRange = 1;
@@ -194,14 +251,74 @@ void TriggerFXFogBulb(int32_t x, int32_t y, int32_t z, int32_t FXRad, int32_t de
 	NumFXFogBulbs++;
 }
 
+// What the game's own exe makes of the player's Volumetric FX setting (log
+// 905): -1 = it reads the setting (App.Volumetric decides), 0 = distance fog,
+// 1 = volumetric. The Quest of Gold never reads it (0x482BC9 is five NOPs:
+// always 0); the TREP loader of AoD Redux and Himalayan Mysteries writes each
+// level's own value over it (SCRIPT2.DAT record +8). Every other installed
+// exe reads it as stock tomb4 does.
+int32_t ExeVolumetricSetting() {
+	if (NGFlepExePatches()->volumetric_setting_not_read)
+		return 0;
+	return EsseVolumetric();
+}
+
 bool IsVolumetric() {
+	// T4P_DEBUG_VOLUMETRIC=0 / 1: the player's setting for one run, to lay a picture beside one
+	// of the original (log 1046: a frame of it was taken with it off - the fog has its colour).
+	if (const char* e = T4P_GETENV("T4P_DEBUG_VOLUMETRIC"))
+		return atoi(e) != 0;
+
 	if (t4_override_fog_mode == T4P_FOG_FORCE_VOLUMETRIC) {
 		return true;
 	} else if (t4_override_fog_mode == T4P_FOG_FORCE_DISTANT) {
 		return false;
 	} else {
-		return App.Volumetric;
+		// The player's setting - unless the game's exe overrides it.
+		const int32_t exe = ExeVolumetricSetting();
+		return exe >= 0 ? exe != 0 : App.Volumetric;
 	}
+}
+
+// TRNG's fog switch around the additive draw case (log 943). HWR_DrawSortList
+// 0x47F170 draws a sorted face by its type; case 2 (0x47F2EA) is the additive
+// one - ONE / ONE, no Z write, no alpha test, no specular - and FLEP's
+// blending-modes patch sends its own types (5, 8..13) there too, after poking
+// their two factors into it (log 735). TRNG patches that case at both ends:
+// patch 0xDA at 0x47F302 ("patch per disattivare fog prima di disegnare
+// texture trasparenti", Tomb4PatchedCode.txt) and 0xDB at 0x47F3B8 ("patch per
+// ripristinare valori fog"). Their bodies (DLL 1.3.0.7 0x100d86e1 / 0x100d870e;
+// the same in 1.2.2.7, and in 1.2.2.6 with the second key alone) test the
+// level's CUST_FIX_BUGS bit 1 (BUGF_TRANSPARENT_WHITE_ON_FOG) or its
+// CUST_FIX_WATER_FOG_BUG byte; with either set, Direct3D's FOGENABLE goes off
+// before the draw (0x1005cb3f) and back on after it when TRNG's own fog byte
+// 0x101c9b6a is 1 (0x1005cb53). So such a face is drawn with no fog at all:
+// not towards the fog colour (Volumetric FX off, or a type that skips OmniFog
+// with it on), and never faded.
+//
+// The port used to read CUST_FIX_WATER_FOG_BUG from the manual's words ("the
+// water textures will ignore the Fog density") as "water-surface vertices skip
+// the fog alpha", opaque water included and other transparent faces not;
+// T4P_DEBUG_WATER_FOG_FIX_LEGACY=1 brings that back (and this switch off) for
+// an A/B. T4P_DEBUG_FORCE_WATER_FOG_FIX / T4P_DEBUG_DISABLE_WATER_FOG_FIX force
+// the switch on / off.
+bool TransparentFacesUnfogged() {
+	if (T4P_GETENV("T4P_DEBUG_WATER_FOG_FIX_LEGACY"))
+		return false;
+	if (T4P_GETENV("T4P_DEBUG_DISABLE_WATER_FOG_FIX"))
+		return false;
+	if (T4P_GETENV("T4P_DEBUG_FORCE_WATER_FOG_FIX"))
+		return true;
+	if (!ng_script_is_trng)
+		return false;
+	const MOD_LEVEL_ENVIRONMENT_INFO* env = get_game_mod_level_environment_info(gfCurrentLevel);
+	return env->fix_water_fog_bug || env->fix_transparent_white_on_fog;
+}
+
+// A sorted face of this type is drawn through the exe's additive case: type 2,
+// or a type FLEP's blending patch sends there.
+bool DrawtypeUsesAdditiveCase(int32_t drawtype) {
+	return NGFlepDrawtypeIsAdditiveClass(drawtype);
 }
 
 int32_t DistCompare(const void* a, const void* b) {
@@ -317,6 +434,37 @@ void OmniEffect(GFXTLVERTEX* v) {
 	}
 }
 
+// A face that skips OmniFog (DrawtypeSkipsVolumetricFog: type 2, type 5, FLEP's
+// no-fog blend types) in volumetric mode. The exe leaves Direct3D's vertex fog
+// on such a face, towards the fog colour: a black fog colour fades it like the
+// scene around it, a coloured one makes an additive face ADD the colour - the
+// error Troye's GENERAL_FIXES "fix fog on semitransparents" removed by forcing
+// the fog alpha to 255. Since log 903 faded the scene to black at distance,
+// that left such a face (distant water, a glow) bright where everything around
+// it had faded. The port's ruling (log 905): fade it to black like
+// the rest - OmniFog's fade alone, without the fog bulbs or OmniEffect, and
+// with the face's own colour alpha kept. T4P_DEBUG_VOLUMETRIC_FOG_LEGACY=1
+// keeps the old "no fog at all" for an A/B. `unfogged`: TRNG's fog switch is on
+// and the face is drawn through the additive case (TransparentFacesUnfogged,
+// log 943) - the original draws it with no fog, so it is not faded either.
+static void VolumetricFadeOnly(GFXTLVERTEX* v, bool unfogged) {
+	int32_t s, r, g, b;
+
+	if (!unfogged && !InventoryActive && nPolyType != 6 && !(gfLevelFlags & GF_TRAIN) &&
+	    !get_game_mod_level_environment_info(gfCurrentLevel)->force_train_fog && !T4P_GETENV("T4P_DEBUG_VOLUMETRIC_FOG_LEGACY")) {
+		s = (v->specular & 0xFF000000) >> 24;
+
+		if (s != 255) {
+			r = (CLRR(v->color) * s) >> 8;
+			g = (CLRG(v->color) * s) >> 8;
+			b = (CLRB(v->color) * s) >> 8;
+			v->color = (v->color & 0xFF000000) | RGBONLY(r, g, b);
+		}
+	}
+
+	v->specular |= 0xFF000000;
+}
+
 void OmniFog(GFXTLVERTEX* v, bool multi_colour_fog) {
 	FOGBULB_STRUCT* FogBulb;
 	FVECTOR pos;
@@ -335,7 +483,10 @@ void OmniFog(GFXTLVERTEX* v, bool multi_colour_fog) {
 		r = (CLRR(v->color) * s) >> 8;
 		g = (CLRG(v->color) * s) >> 8;
 		b = (CLRB(v->color) * s) >> 8;
-		v->color = RGBA(r, g, b, 0xFF);
+		// The colour's own alpha is kept (exe 0x47FFA5: `and edx, 0FF0000FFh` carries it through); only the fog byte
+		// becomes 255. Upstream's decomp wrote 255 here, which drew every translucent object opaque wherever the
+		// volumetric fog reached it - Lara's look fade and TRNG's transparency of her, a body fading away (log 1132).
+		v->color = (v->color & 0xFF000000) | RGBONLY(r, g, b);
 
 		if (!(v->color & 0xFFFFFF))
 			return;
@@ -420,6 +571,49 @@ void OmniFog(GFXTLVERTEX* v, bool multi_colour_fog) {
 	}
 }
 
+bool t4p_fogged_faces = false;
+
+// T4P_DEBUG_SPRITE_FOG=1: once a second, the faces of that frame that shine through the
+// distance fog although it reaches them - count per drawtype, and the largest share of
+// fog colour one of them would have (what builds before log 1040 drew).
+static void SpriteFogTrace(const GFXTLVERTEX* v, int32_t drawtype) {
+	static int32_t count[16];
+	static float worst[16];
+	static uint32_t frame;
+
+	if (GlobalCounter != frame) {
+		if (GlobalCounter % 30 == 0) {
+			fprintf(stderr, "SPRITE_FOG: gc=%u level=%d volumetric=%d fog %.1f..%.1f blocks |", frame, gfCurrentLevel, (int32_t)IsVolumetric(),
+			        double(LevelFogStart / 1024.0F), double(LevelFogEnd / 1024.0F));
+			for (int32_t i = 0; i < 16; i++) {
+				if (count[i])
+					fprintf(stderr, " type %d: %d (%.0f %%)", i, count[i], double(worst[i] * 100.0F));
+			}
+			fprintf(stderr, "\n");
+			fflush(stderr);
+		}
+		frame = GlobalCounter;
+		memset(count, 0, sizeof(count));
+		memset(worst, 0, sizeof(worst));
+	}
+
+	const float z = f_mpersp / (v->rhw / f_moneopersp);
+	const float share = LevelFogEnd > LevelFogStart ? (z - LevelFogStart) / (LevelFogEnd - LevelFogStart) : 0.0F;
+	if (share <= 0.01F || z < f_mznear + 64.0F || drawtype < 0 || drawtype > 15)
+		return;
+	count[drawtype]++;
+	worst[drawtype] = (std::max)(worst[drawtype], (std::min)(share, 1.0F));
+}
+
+// The polytype word of a sorted face (polyinsert.h).
+static int16_t SortPolytype(const GFXTLVERTEX* v, int32_t drawtype) {
+	static const bool trace = T4P_GETENV("T4P_DEBUG_SPRITE_FOG") != NULL;
+	if (trace && !t4p_fogged_faces)
+		SpriteFogTrace(v, drawtype);
+
+	return int16_t(nPolyType | (t4p_fogged_faces ? SORT_POLYTYPE_FOGGED : 0));
+}
+
 void AddTriClippedSorted(GFXTLVERTEX* v, int16_t v0, int16_t v1, int16_t v2, TEXTURESTRUCT* tex, int32_t double_sided) {
 	GFXTLBUMPVERTEX* p;
 	GFXTLVERTEX* pV;
@@ -437,6 +631,35 @@ void AddTriClippedSorted(GFXTLVERTEX* v, int16_t v0, int16_t v1, int16_t v2, TEX
 	clipZ = 0;
 	clip = 1;
 	sl = 0;
+
+	// TEMP DEBUG (dangling-crate cut repro): per-tri verdict for one armed
+	// static mesh (also fires for the tri halves of partially-clipped quads).
+	if (g_t4p_dbg_dump_static_faces) {
+		float dsxmin = v[v0].sx, dsxmax = v[v0].sx, dsymin = v[v0].sy, dsymax = v[v0].sy;
+		const int16_t idx[2] = { v1, v2 };
+		for (int32_t k = 0; k < 2; k++) {
+			if (v[idx[k]].sx < dsxmin) dsxmin = v[idx[k]].sx;
+			if (v[idx[k]].sx > dsxmax) dsxmax = v[idx[k]].sx;
+			if (v[idx[k]].sy < dsymin) dsymin = v[idx[k]].sy;
+			if (v[idx[k]].sy > dsymax) dsymax = v[idx[k]].sy;
+		}
+		const char* branch;
+		if (c[v0] & c[v1] & c[v2])
+			branch = "REJECT";
+		else if ((c[v0] | c[v1] | c[v2]) & 0x8000)
+			branch = "NEARCLIP";
+		else if (c[v0] | c[v1] | c[v2])
+			branch = "CLIP";
+		else
+			branch = "PLAIN";
+		if (t4p_dbg_face_in_box(dsxmin, dsxmax, dsymin, dsymax)) {
+			fprintf(stderr, "FACET[%d]: %s c=(%d,%d,%d) sx=[%.0f,%.0f] sy=[%.0f,%.0f] backface=%d\n",
+			        g_t4p_dbg_dump_static_faces, branch, c[v0], c[v1], c[v2],
+			        (double)dsxmin, (double)dsxmax, (double)dsymin, (double)dsymax,
+			        (int32_t)(IsVisible(&v[v0], &v[v1], &v[v2]) ? 1 : 0));
+			fflush(stderr);
+		}
+	}
 
 	if (c[v0] & c[v1] & c[v2])
 		return;
@@ -497,7 +720,7 @@ void AddTriClippedSorted(GFXTLVERTEX* v, int16_t v0, int16_t v1, int16_t v2, TEX
 			sl->tpage = tex->tpage;
 			sl->drawtype = tex->drawtype;
 			sl->nVtx = 3;
-			sl->polytype = (int16_t)nPolyType;
+			sl->polytype = SortPolytype(&v[v0], tex->drawtype);
 			pSortBuffer += sl->nVtx * sizeof(GFXTLBUMPVERTEX) + sizeof(SORTLIST);
 			*pSortList = sl;
 			pSortList++;
@@ -513,14 +736,15 @@ void AddTriClippedSorted(GFXTLVERTEX* v, int16_t v0, int16_t v1, int16_t v2, TEX
 	specBak[2] = v[v2].specular;
 
 	if (IsVolumetric()) {
-		if (tex->drawtype != 2 && tex->drawtype != 5) {
+		if (!DrawtypeSkipsVolumetricFog(tex->drawtype)) {
 			OmniFog(&v[v0], using_multi_color_fog_bulbs);
 			OmniFog(&v[v1], using_multi_color_fog_bulbs);
 			OmniFog(&v[v2], using_multi_color_fog_bulbs);
 		} else {
-			v[v0].specular |= 0xFF000000;
-			v[v1].specular |= 0xFF000000;
-			v[v2].specular |= 0xFF000000;
+			const bool unfogged = TransparentFacesUnfogged() && DrawtypeUsesAdditiveCase(tex->drawtype);
+			VolumetricFadeOnly(&v[v0], unfogged);
+			VolumetricFadeOnly(&v[v1], unfogged);
+			VolumetricFadeOnly(&v[v2], unfogged);
 		}
 	}
 
@@ -613,7 +837,7 @@ void AddTriClippedSorted(GFXTLVERTEX* v, int16_t v0, int16_t v1, int16_t v2, TEX
 				sl->zVal = z;
 
 			sl->tpage = tex->tpage;
-			sl->polytype = (int16_t)nPolyType;
+			sl->polytype = SortPolytype(&v[v0], tex->drawtype);
 			pSortBuffer += sl->nVtx * sizeof(GFXTLBUMPVERTEX) + sizeof(SORTLIST);
 			*pSortList = sl;
 			pSortList++;
@@ -654,6 +878,35 @@ void AddQuadClippedSorted(GFXTLVERTEX* v, int16_t v0, int16_t v1, int16_t v2, in
 	int16_t swap;
 
 	c = clipflags;
+
+	// TEMP DEBUG (dangling-crate cut repro): per-quad verdict for one armed
+	// static mesh - outcodes, screen extent, and which branch takes the face.
+	if (g_t4p_dbg_dump_static_faces) {
+		float dsxmin = v[v0].sx, dsxmax = v[v0].sx, dsymin = v[v0].sy, dsymax = v[v0].sy;
+		const int16_t idx[3] = { v1, v2, v3 };
+		for (int32_t k = 0; k < 3; k++) {
+			if (v[idx[k]].sx < dsxmin) dsxmin = v[idx[k]].sx;
+			if (v[idx[k]].sx > dsxmax) dsxmax = v[idx[k]].sx;
+			if (v[idx[k]].sy < dsymin) dsymin = v[idx[k]].sy;
+			if (v[idx[k]].sy > dsymax) dsymax = v[idx[k]].sy;
+		}
+		const char* branch;
+		if (c[v0] & c[v1] & c[v2] & c[v3])
+			branch = "REJECT";
+		else if ((c[v0] | c[v1] | c[v2] | c[v3]) & 0x8000)
+			branch = "NEARCLIP";
+		else if (c[v0] | c[v1] | c[v2] | c[v3])
+			branch = "CLIP";
+		else
+			branch = "PLAIN";
+		if (t4p_dbg_face_in_box(dsxmin, dsxmax, dsymin, dsymax)) {
+			fprintf(stderr, "FACEQS[%d]: %s c=(%d,%d,%d,%d) sx=[%.0f,%.0f] sy=[%.0f,%.0f] backface=%d\n",
+			        g_t4p_dbg_dump_static_faces, branch, c[v0], c[v1], c[v2], c[v3],
+			        (double)dsxmin, (double)dsxmax, (double)dsymin, (double)dsymax,
+			        (int32_t)(IsVisible(&v[v0], &v[v1], &v[v2]) ? 1 : 0));
+			fflush(stderr);
+		}
+	}
 
 	if (c[v0] & c[v1] & c[v2] & c[v3])
 		return;
@@ -714,7 +967,7 @@ void AddQuadClippedSorted(GFXTLVERTEX* v, int16_t v0, int16_t v1, int16_t v2, in
 	sl->drawtype = tex->drawtype;
 	sl->tpage = tex->tpage;
 	sl->nVtx = 6;
-	sl->polytype = (int16_t)nPolyType;
+	sl->polytype = SortPolytype(&v[v0], tex->drawtype);
 	pSortBuffer += sl->nVtx * sizeof(GFXTLBUMPVERTEX) + sizeof(SORTLIST);
 	*pSortList = sl;
 	pSortList++;
@@ -730,16 +983,17 @@ void AddQuadClippedSorted(GFXTLVERTEX* v, int16_t v0, int16_t v1, int16_t v2, in
 	specBak[3] = v[v3].specular;
 
 	if (IsVolumetric()) {
-		if (tex->drawtype != 2 && tex->drawtype != 5) {
+		if (!DrawtypeSkipsVolumetricFog(tex->drawtype)) {
 			OmniFog(&v[v0], using_multi_color_fog_bulbs);
 			OmniFog(&v[v1], using_multi_color_fog_bulbs);
 			OmniFog(&v[v2], using_multi_color_fog_bulbs);
 			OmniFog(&v[v3], using_multi_color_fog_bulbs);
 		} else {
-			v[v0].specular |= 0xFF000000;
-			v[v1].specular |= 0xFF000000;
-			v[v2].specular |= 0xFF000000;
-			v[v3].specular |= 0xFF000000;
+			const bool unfogged = TransparentFacesUnfogged() && DrawtypeUsesAdditiveCase(tex->drawtype);
+			VolumetricFadeOnly(&v[v0], unfogged);
+			VolumetricFadeOnly(&v[v1], unfogged);
+			VolumetricFadeOnly(&v[v2], unfogged);
+			VolumetricFadeOnly(&v[v3], unfogged);
 		}
 	}
 
@@ -845,6 +1099,7 @@ void AddLineClippedSorted(GFXTLVERTEX* v0, GFXTLVERTEX* v1, int16_t drawtype) {
 	sl->tpage = 0;
 	sl->drawtype = drawtype;
 	sl->nVtx = 2;
+	sl->polytype = SortPolytype(v0, drawtype);
 	pSortBuffer += sl->nVtx * sizeof(GFXTLBUMPVERTEX) + sizeof(SORTLIST);
 	*pSortList = sl;
 	pSortList++;
@@ -868,6 +1123,94 @@ void InitialiseSortList() {
 	pSortBuffer = SortBuffer;
 	pSortList = SortList;
 	SortCount = 0;
+}
+
+// Entries taken out of the list for a later flush of their own: the title's menu and texts,
+// which lie over the author's title picture (log 1214). A record is its header and its vertices.
+static std::vector<char> held_sort_records;
+
+void CopySortList(int32_t first, std::vector<char>* records) {
+	for (int32_t i = first < 0 ? 0 : first; i < SortCount; i++) {
+		const char* record = (const char*)SortList[i];
+		records->insert(records->end(), record, record + sizeof(SORTLIST) + SortList[i]->nVtx * sizeof(GFXTLBUMPVERTEX));
+	}
+}
+
+void CutSortList(int32_t first) {
+	if (first < 0)
+		first = 0;
+
+	if (first < SortCount) {
+		SortCount = first;
+		pSortList = &SortList[first];
+	}
+}
+
+void AddSortRecords(const std::vector<char>& records) {
+	for (size_t at = 0; at < records.size();) {
+		const SORTLIST* record = (const SORTLIST*)&records[at];
+		const size_t size = sizeof(SORTLIST) + record->nVtx * sizeof(GFXTLBUMPVERTEX);
+		if (SortCount >= MAXIMUM_SORT_LIST_SIZE || pSortBuffer + size > SortBuffer + sizeof(SortBuffer))
+			break;
+
+		memcpy(pSortBuffer, record, size);
+		*pSortList++ = (SORTLIST*)pSortBuffer;
+		pSortBuffer += size;
+		SortCount++;
+		at += size;
+	}
+}
+
+void HoldBackSortList(int32_t first) {
+	CopySortList(first, &held_sort_records);
+	CutSortList(first);
+}
+
+void AddHeldSortList() {
+	AddSortRecords(held_sort_records);
+	held_sort_records.clear();
+}
+
+// An upright quad (a picture, a letter) cut at `low` / `high` along one axis, its texture with it.
+static void CutQuadAtEdges(GFXTLBUMPVERTEX* v, int32_t count, GFXVALUE GFXTLBUMPVERTEX::*pos, GFXVALUE GFXTLBUMPVERTEX::*tex, float low, float high) {
+	int32_t a = 0, b = 0;
+	for (int32_t i = 1; i < count; i++) {
+		if (v[i].*pos < v[a].*pos) a = i;
+		if (v[i].*pos > v[b].*pos) b = i;
+	}
+
+	const float p0 = v[a].*pos, p1 = v[b].*pos, t0 = v[a].*tex, t1 = v[b].*tex;
+	if (p1 <= p0 || (p0 >= low && p1 <= high))
+		return;
+
+	for (int32_t i = 0; i < count; i++) {
+		if (v[i].*pos != p0 && v[i].*pos != p1)
+			return;
+	}
+
+	for (int32_t i = 0; i < count; i++) {
+		const float p = v[i].*pos < low ? low : v[i].*pos > high ? high : v[i].*pos;
+		v[i].*pos = p;
+		v[i].*tex = t0 + (p - p0) * (t1 - t0) / (p1 - p0);
+	}
+}
+
+void FitSortListInRect(int32_t first, int32_t x, int32_t y, int32_t w, int32_t h) {
+	const float left = (float)phd_winxmin, top = (float)phd_winymin;
+	const float right = float(phd_winxmax + 1), bottom = float(phd_winymax + 1);
+	const float sx = (float)w / (right - left), sy = (float)h / (bottom - top);
+
+	for (int32_t i = first < 0 ? 0 : first; i < SortCount; i++) {
+		GFXTLBUMPVERTEX* v = (GFXTLBUMPVERTEX*)(SortList[i] + 1);
+		if (SortList[i]->nVtx == 6) {
+			CutQuadAtEdges(v, 6, &GFXTLBUMPVERTEX::sx, &GFXTLBUMPVERTEX::tu, left, right);
+			CutQuadAtEdges(v, 6, &GFXTLBUMPVERTEX::sy, &GFXTLBUMPVERTEX::tv, top, bottom);
+		}
+		for (int32_t k = 0; k < SortList[i]->nVtx; k++) {
+			v[k].sx = (float)x + (v[k].sx - left) * sx;
+			v[k].sy = (float)y + (v[k].sy - top) * sy;
+		}
+	}
 }
 
 void DoSort(int32_t left, int32_t right, SORTLIST** list) {
@@ -998,6 +1341,34 @@ void AddTriClippedZBuffer(GFXTLVERTEX* v, int16_t v0, int16_t v1, int16_t v2, TE
 
 	c = clipflags;
 	clipZ = 0;
+
+	// TEMP DEBUG (dangling-crate cut repro): per-tri verdict, see FACET above.
+	if (g_t4p_dbg_dump_static_faces) {
+		float dsxmin = v[v0].sx, dsxmax = v[v0].sx, dsymin = v[v0].sy, dsymax = v[v0].sy;
+		const int16_t idx[2] = { v1, v2 };
+		for (int32_t k = 0; k < 2; k++) {
+			if (v[idx[k]].sx < dsxmin) dsxmin = v[idx[k]].sx;
+			if (v[idx[k]].sx > dsxmax) dsxmax = v[idx[k]].sx;
+			if (v[idx[k]].sy < dsymin) dsymin = v[idx[k]].sy;
+			if (v[idx[k]].sy > dsymax) dsymax = v[idx[k]].sy;
+		}
+		const char* branch;
+		if (c[v0] & c[v1] & c[v2])
+			branch = "REJECT";
+		else if ((c[v0] | c[v1] | c[v2]) < 0)
+			branch = "NEARCLIP";
+		else if (c[v0] | c[v1] | c[v2])
+			branch = "CLIP";
+		else
+			branch = "PLAIN";
+		if (t4p_dbg_face_in_box(dsxmin, dsxmax, dsymin, dsymax)) {
+			fprintf(stderr, "FACETZ[%d]: %s c=(%d,%d,%d) sx=[%.0f,%.0f] sy=[%.0f,%.0f] backface=%d\n",
+			        g_t4p_dbg_dump_static_faces, branch, c[v0], c[v1], c[v2],
+			        (double)dsxmin, (double)dsxmax, (double)dsymin, (double)dsymax,
+			        (int32_t)(IsVisible(&v[v0], &v[v1], &v[v2]) ? 1 : 0));
+			fflush(stderr);
+		}
+	}
 
 	if (c[v0] & c[v1] & c[v2])
 		return;
@@ -1174,6 +1545,35 @@ void AddQuadClippedZBuffer(GFXTLVERTEX* v, int16_t v0, int16_t v1, int16_t v2, i
 	int16_t swap;
 
 	c = clipflags;
+
+	// TEMP DEBUG (dangling-crate cut repro): per-quad verdict for one armed
+	// static mesh - outcodes, screen extent, and which branch takes the face.
+	if (g_t4p_dbg_dump_static_faces) {
+		float dsxmin = v[v0].sx, dsxmax = v[v0].sx, dsymin = v[v0].sy, dsymax = v[v0].sy;
+		const int16_t idx[3] = { v1, v2, v3 };
+		for (int32_t k = 0; k < 3; k++) {
+			if (v[idx[k]].sx < dsxmin) dsxmin = v[idx[k]].sx;
+			if (v[idx[k]].sx > dsxmax) dsxmax = v[idx[k]].sx;
+			if (v[idx[k]].sy < dsymin) dsymin = v[idx[k]].sy;
+			if (v[idx[k]].sy > dsymax) dsymax = v[idx[k]].sy;
+		}
+		const char* branch;
+		if (c[v0] & c[v1] & c[v2] & c[v3])
+			branch = "REJECT";
+		else if ((c[v0] | c[v1] | c[v2] | c[v3]) < 0)
+			branch = "NEARCLIP";
+		else if (c[v0] | c[v1] | c[v2] | c[v3])
+			branch = "CLIP";
+		else
+			branch = "PLAIN";
+		if (t4p_dbg_face_in_box(dsxmin, dsxmax, dsymin, dsymax)) {
+			fprintf(stderr, "FACEQ[%d]: %s c=(%d,%d,%d,%d) sx=[%.0f,%.0f] sy=[%.0f,%.0f] backface=%d\n",
+			        g_t4p_dbg_dump_static_faces, branch, c[v0], c[v1], c[v2], c[v3],
+			        (double)dsxmin, (double)dsxmax, (double)dsymin, (double)dsymax,
+			        (int32_t)(IsVisible(&v[v0], &v[v1], &v[v2]) ? 1 : 0));
+			fflush(stderr);
+		}
+	}
 
 	if (c[v0] & c[v1] & c[v2] & c[v3])
 		return;

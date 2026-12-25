@@ -33,6 +33,21 @@ void ElementPuzzleCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll) 
 	else
 		return;
 
+	// T4P_DEBUG_ELEMENT - "Lara poured and nothing happened": one line per
+	// frame of a pour, naming the receptacle, the mesh it wants against the one
+	// Lara is carrying, the FILLSCALE frame window (the fill only lands on
+	// base+74) and whether TestLaraPosition let her in at all. The waterskin is
+	// emptied by UseInventoryItems BEFORE any of this, so a miss costs the
+	// liquid - which is what makes the miss worth naming.
+	if (T4P_GETENV("T4P_DEBUG_ELEMENT") && (l->anim_number == LARA_ANIM_POURWATERSKIN || l->anim_number == LARA_ANIM_FILLSCALE)) {
+		fprintf(stderr, "ELEM: gc=%u item=%d ocb=%d wantmesh=%d laramesh=%d anim=%d frame=%d (fillbase+%d) if0=%d\n",
+		        (uint32_t)GlobalCounter, (int32_t)item_number, (int32_t)item->trigger_flags, (int32_t)mesh,
+		        (int32_t)lara_item->item_flags[2], (int32_t)l->anim_number,
+		        (int32_t)l->frame_number, (int32_t)(l->frame_number - anims[LARA_ANIM_FILLSCALE].frame_base),
+		        (int32_t)item->item_flags[0]);
+		fflush(stderr);
+	}
+
 	if ((l->anim_number == LARA_ANIM_POURWATERSKIN || l->anim_number == LARA_ANIM_FILLSCALE) && !item->item_flags[0]) {
 		bounds = GetBoundsAccurate(item);
 		ElementPuzzleBounds[0] = bounds[0];
@@ -42,7 +57,20 @@ void ElementPuzzleCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll) 
 		rotY = item->pos.y_rot;
 		item->pos.y_rot = l->pos.y_rot;
 
-		if (TestLaraPosition(ElementPuzzleBounds, item, l)) {
+		int32_t in_position = TestLaraPosition(ElementPuzzleBounds, item, l);
+
+		if (T4P_GETENV("T4P_DEBUG_ELEMENT")) {
+			fprintf(stderr, "ELEM: item=%d TestLaraPosition=%d bounds=[%d,%d, %d,%d, %d,%d, %d,%d, %d,%d, %d,%d] itempos=(%d,%d,%d) larapos=(%d,%d,%d) yrot=%d\n",
+			        (int32_t)item_number, in_position,
+			        ElementPuzzleBounds[0],ElementPuzzleBounds[1],ElementPuzzleBounds[2],ElementPuzzleBounds[3],
+			        ElementPuzzleBounds[4],ElementPuzzleBounds[5],ElementPuzzleBounds[6],ElementPuzzleBounds[7],
+			        ElementPuzzleBounds[8],ElementPuzzleBounds[9],ElementPuzzleBounds[10],ElementPuzzleBounds[11],
+			        item->pos.x_pos,item->pos.y_pos,item->pos.z_pos,
+			        l->pos.x_pos,l->pos.y_pos,l->pos.z_pos,(int32_t)l->pos.y_rot);
+			fflush(stderr);
+		}
+
+		if (in_position) {
 			if (l->anim_number == LARA_ANIM_POURWATERSKIN && lara_item->item_flags[2] == mesh) {
 				l->anim_number = LARA_ANIM_FILLSCALE;
 				l->frame_number = anims[LARA_ANIM_FILLSCALE].frame_base;

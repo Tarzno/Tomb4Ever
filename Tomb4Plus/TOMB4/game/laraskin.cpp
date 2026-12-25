@@ -3,6 +3,7 @@
 #include "objects.h"
 #include "delstuff.h"
 #include "gameflow.h"
+#include "hair.h"
 #include "control.h"
 #include "../tomb4/tomb4plus/t4plus_objects.h"
 
@@ -58,6 +59,56 @@ void PopXYZ() {
 	SkinXYZPtr--;
 }
 
+// See laraskin.h. A level has at most 14 joint meshes plus 3 hair meshes; the
+// table is generous and simply stops recording if it ever fills.
+static const int16_t* skin_shifted_meshes[32];
+static int32_t skin_shifted_mesh_count = 0;
+static const int16_t* skin_supplied_meshes[32];
+static int32_t skin_supplied_mesh_count = 0;
+
+static void NoteMeshIn(const int16_t* mesh_ptr, const int16_t** table, int32_t* count, int32_t capacity) {
+	if (!mesh_ptr || *count >= capacity)
+		return;
+	for (int32_t i = 0; i < *count; i++) {
+		if (table[i] == mesh_ptr)
+			return;
+	}
+	table[(*count)++] = mesh_ptr;
+}
+
+static bool MeshIsIn(const int16_t* mesh_ptr, const int16_t** table, int32_t count) {
+	for (int32_t i = 0; i < count; i++) {
+		if (table[i] == mesh_ptr)
+			return true;
+	}
+	return false;
+}
+
+void ResetSkinShiftedMeshes() {
+	skin_shifted_mesh_count = 0;
+	skin_supplied_mesh_count = 0;
+}
+
+void NoteSkinShiftedMesh(const int16_t* mesh_ptr) {
+	NoteMeshIn(mesh_ptr, skin_shifted_meshes, &skin_shifted_mesh_count,
+	           (int32_t)(sizeof(skin_shifted_meshes) / sizeof(skin_shifted_meshes[0])));
+	// Every shifted mesh is by definition also skin-supplied.
+	NoteSkinSuppliedMesh(mesh_ptr);
+}
+
+bool IsSkinShiftedMesh(const int16_t* mesh_ptr) {
+	return MeshIsIn(mesh_ptr, skin_shifted_meshes, skin_shifted_mesh_count);
+}
+
+void NoteSkinSuppliedMesh(const int16_t* mesh_ptr) {
+	NoteMeshIn(mesh_ptr, skin_supplied_meshes, &skin_supplied_mesh_count,
+	           (int32_t)(sizeof(skin_supplied_meshes) / sizeof(skin_supplied_meshes[0])));
+}
+
+bool IsSkinSuppliedMesh(const int16_t* mesh_ptr) {
+	return MeshIsIn(mesh_ptr, skin_supplied_meshes, skin_supplied_mesh_count);
+}
+
 void CreateSkinningData() {
 	MESH_DATA* aboveMesh;
 	MESH_DATA* belowMesh;
@@ -71,6 +122,9 @@ void CreateSkinningData() {
 	int32_t vertCount, aboveVerts, belowVerts, jointVerts, laraVerts, laraX, laraY, laraZ, jointX, jointY, jointZ, calcPointsCounter;
 	int16_t aboveMeshNum, belowMeshNum, jointMeshNum;
 	uint8_t vertBuf[128];
+
+	// Per level: the previous level's shifted meshes say nothing about this one.
+	ResetSkinShiftedMeshes();
 
 	for (int32_t i = 0; i < 14; i++) {
 		SkinXYZPtr = XYZList;
@@ -246,8 +300,10 @@ void CreateSkinningData() {
 		ScratchVertNums[SkinJoints[i][3]][belowVerts] = -1;
 		calcPointsCounter = 0;
 
-		if (vertCount == jointVerts)
+		if (vertCount == jointVerts) {
 			jointMesh->nVerts <<= 8;
+			NoteSkinShiftedMesh((const int16_t*)jointMesh);
+		}
 		else {
 			for (int32_t j = 0; j < jointVerts; j++) {
 				if (!vertBuf[j]) {
@@ -261,7 +317,10 @@ void CreateSkinningData() {
 	}
 
 	for (int32_t i = 0; ; i++) {
-		if (gfLevelFlags & GF_YOUNGLARA) {
+		// TRNG tests its hair flag here (0x43115C -> 0x4A6E6C), so that hair type "two plaits" without a young
+		// Lara - the manual's own use of it - hangs from the young head's vertices, and one ponytail with a
+		// young Lara from the grown one's. The port asked the level's flag (log 1226).
+		if (LaraHairIsPigtails()) {
 			SkinVertNums[28][i] = HairSkinVertNums[1][i];
 			SkinVertNums[34][i] = HairSkinVertNums[2][i];
 		} else {
@@ -302,6 +361,7 @@ void CreateSkinningData() {
 	for (int32_t i = 0; i < 3; i++, meshpp += 2) {
 		hairMesh = (MESH_DATA*)*meshpp;
 		hairMesh->nVerts <<= 8;
+		NoteSkinShiftedMesh((const int16_t*)hairMesh);
 	}
 
 	OptomiseSkinningData();
@@ -323,6 +383,14 @@ void OptomiseSkinningData() {
 	for (c = 0; c < 14; ++c) {
 		JointMesh = *meshpp;
 		meshpp++;
+
+		// Whatever this joint turns out to be - fully skinned, partially skinned
+		// or unmatched - its polygons may index vertices the skinning code
+		// supplies at draw time rather than vertices the mesh owns. Record it so
+		// ProcessMeshData's polygon-index check bounds it by MyVertexBuffer
+		// instead of by nVerts, which would otherwise drop the knees and elbows.
+		NoteSkinSuppliedMesh(JointMesh);
+
 		numvertsj = JointMesh[5] & 0xFF;
 		numvertstocalc = JointMesh[5] & 0xFF;
 

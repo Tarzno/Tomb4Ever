@@ -13,6 +13,8 @@
 
 #include "SimpleIni.h"
 #include "platform.h"
+#include "../tomb4/save_convert.h"
+#include "../game/trng/trng_arithmetic.h"   // NGPlayersVolume
 
 CSimpleIniA ini;
 
@@ -41,7 +43,22 @@ bool OpenRegistry(const char *section_key) {
 	return true;
 }
 
+// One game's own settings (log 963): config.ini section "[game:<game_user_dir_name>]", the
+// folder name its saves live under in game_data/. The prefix keeps a game called "System"
+// or "tomb4" from sharing a section with the engine's. current_section keeps the pointer,
+// so the name lives here.
+bool OpenGameRegistry(const char *game_dir_name) {
+	static std::string game_section;
+	game_section = std::string("game:") + (game_dir_name ? game_dir_name : "");
+	return OpenRegistry(game_section.c_str());
+}
+
 void CloseRegistry() {
+	// A run without a window (CONVERT=, FACTS=) only reads the settings: it may stand beside a game that is
+	// being played or started, and two engines writing config.ini at once spoil it (logs 1293, 1294).
+	if (T4PConvertRuns())
+		return;
+
 	std::string config_path = platform_get_userdata_path();
 
 	ini.SetUnicode();
@@ -67,6 +84,11 @@ void REG_WriteString(char* SubKeyName, char* string, int32_t length) {
 
 void REG_WriteFloat(char* SubKeyName, float value) {
 	ini.SetDoubleValue(current_section, SubKeyName, value);
+}
+
+// Removes the key, and its section once that is empty.
+void REG_DeleteKey(char* SubKeyName) {
+	ini.Delete(current_section, SubKeyName, true);
 }
 
 bool REG_ReadLong(char* SubKeyName, uint32_t& value, uint32_t defaultValue) {
@@ -110,8 +132,11 @@ bool LoadSettings() {
 	REG_ReadLong((char*)"VideoWidth", (uint32_t&)App.VideoWidth, WINDOW_DEFAULT_WIDTH);
 	REG_ReadLong((char*)"VideoHeight", (uint32_t&)App.VideoHeight, WINDOW_DEFAULT_HEIGHT);
 	REG_ReadLong((char*)"DS", (uint32_t&)App.DXInfo.nDS, 0);
-	REG_ReadBool((char*)"BumpMap", App.BumpMapping, false);
-	REG_ReadBool((char*)"Filter", App.Filtering, false);
+	// tomb4.exe 0x482b87 defaults bump mapping ON. The key is "BumpMapping",
+	// not the exe's "BumpMap": this port wrote "BumpMap = false" into every
+	// config while it drew no bump pass, and that value must not survive.
+	REG_ReadBool((char*)"BumpMapping", App.BumpMapping, true);
+	REG_ReadBool((char*)"Filter", App.Filtering, true);	// tomb4.exe 0x482ba7 defaults this to 1
 	REG_ReadBool((char*)"DisableSound", App.SoundDisabled, false);
 	REG_ReadBool((char*)"Volumetric", App.Volumetric, true);
 	REG_ReadBool((char*)"NoFMV", fmvs_disabled, false);
@@ -127,6 +152,15 @@ bool LoadSettings() {
 	if (val)
 		App.BumpMapSize = 128;
 
+	// tomb4.exe 0x482C2B reads "HardWare" with default 1 and ORs 0x90 (Z buffer + hardware
+	// device). In the exe it chooses Direct3D on the card over the exe's own software renderer
+	// (0x4926E0) and steers device plumbing (clears 0x47B707 / 0x48C640, texture memory 0x48C0ED);
+	// TRNG reads the bit for its rain / snow pools (0x100add5f). This port has one renderer, the
+	// card's: every such test takes the hardware branch unconditionally (output.cpp 0x7538C9,
+	// t4plus_weather.cpp). The bit's ONE reader left is S_LoadBar's title-load branch (0x47B609),
+	// which never presents here - the title's bar is NGShowLoadBmpScreen's (log 1034). A hand-set
+	// "HardWare = true" only adds "Already In Scene" log lines while the title loads (log 1154);
+	// the port never writes the key.
 	REG_ReadBool((char*)"HardWare", val, false);
 
 	if (val)
@@ -208,6 +242,11 @@ bool LoadSettings() {
 
 	CloseRegistry();
 	CheckKeyConflicts();
+	fprintf(stderr, "LoadSettings: user layout:");
+	for (int32_t dbg_i = 0; dbg_i < 18; dbg_i++)
+		fprintf(stderr, " %d", keyboard_layout[1][dbg_i]);
+	fprintf(stderr, "\n");
+	fflush(stderr);
 	return REG_Setup;
 }
 
@@ -233,8 +272,8 @@ void SaveSettings() {
 	REG_WriteLong((char*)"Key17", keyboard_layout[1][17]);
 	REG_WriteBool((char*)"UseGamepad", use_gamepad);
 	REG_WriteLong((char*)"ControlMethod", ControlMethod);
-	REG_WriteLong((char*)"MusicVolume", MusicVolume);
-	REG_WriteLong((char*)"SFXVolume", SFXVolume);
+	REG_WriteLong((char*)"MusicVolume", NGPlayersVolume(0));   // not a level's (log 1307)
+	REG_WriteLong((char*)"SFXVolume", NGPlayersVolume(1));
 	REG_WriteLong((char*)"SoundQuality", SoundQuality);
 	REG_WriteLong((char*)"AutoTarget", App.AutoTarget);
 	CloseRegistry();
@@ -243,9 +282,19 @@ void SaveSettings() {
 	REG_WriteLong((char*)"VideoWidth", App.VideoWidth);
 	REG_WriteLong((char*)"VideoHeight", App.VideoHeight);
 	REG_WriteBool((char*)"Window", (App.dx.Flags & DXF_WINDOWED) != 0);
-	REG_WriteBool((char*)"BumpMap", App.BumpMapping);
+	REG_WriteBool((char*)"BumpMapping", App.BumpMapping);
+	REG_WriteString((char*)"BumpMap", NULL, 0);	// the dead key of older builds: remove the line
 	REG_WriteBool((char*)"Filter", App.Filtering);
 	CloseRegistry();
+}
+
+std::string REG_PeekString(const char* section, const char* key) {
+	CSimpleIniA peek;
+	peek.SetUnicode();
+	if (peek.LoadFile((platform_get_userdata_path() + "config.ini").c_str()) < 0)
+		return "";
+	const char* value = peek.GetValue(section, key, "");
+	return value ? value : "";
 }
 
 bool REG_KeyWasCreated() {

@@ -11,9 +11,11 @@ void TriggerFlareSparks(int32_t x, int32_t y, int32_t z, int32_t xvel, int32_t y
 void TriggerDynamic(int32_t x, int32_t y, int32_t z, int32_t falloff, int32_t r, int32_t g, int32_t b);
 void ClearDynamics();
 void ControlEnemyMissile(int16_t fx_number);
-void SetupRipple(int32_t x, int32_t y, int32_t z, int32_t size, int32_t flags);
+RIPPLE_STRUCT* SetupRipple(int32_t x, int32_t y, int32_t z, int32_t size, int32_t flags);
 void TriggerUnderwaterBlood(int32_t x, int32_t y, int32_t z, int32_t size);
 void TriggerWaterfallMist(int32_t x, int32_t y, int32_t z, int32_t ang);
+void TriggerAddMist(int32_t x, int32_t y, int32_t z, int32_t ang, int32_t count, int32_t size, int32_t color_idx, int32_t persistence);
+void TriggerMistRGB(int32_t x, int32_t y, int32_t z, int32_t ang, int32_t count, int32_t size, uint8_t r, uint8_t g, uint8_t b, int32_t persistence);
 void TriggerDartSmoke(int32_t x, int32_t y, int32_t z, int32_t xv, int32_t zv, int32_t hit);
 void KillAllCurrentItems(int16_t item_number);
 void KillEverything();

@@ -1,5 +1,8 @@
 #include "../tomb4/pch.h"
 #include "effects.h"
+#include "lara1gun.h"
+#include "lara2gun.h"
+#include "trng/trng_tokyosu.h"
 #include "../specific/polyinsert.h"
 #include "../specific/function_table.h"
 #include "sound.h"
@@ -34,6 +37,8 @@
 #include "trng/trng.h"
 #include "trng/trng_condition.h"
 #include "collide.h"
+#include "trng/trng_flep_patches.h"
+#include "trng/trng_mist_emitter.h"
 
 FX_INFO* effects;
 OBJECT_VECTOR* sound_effects;
@@ -587,6 +592,7 @@ void(*effect_routines[])(ITEM_INFO* item) = {
 	void_effect,
 	void_effect,
 };
+const int32_t num_effect_routines = (int32_t)(sizeof(effect_routines) / sizeof(effect_routines[0]));
 
 void SetFog(ITEM_INFO* item) {
 	GlobalFogOff = 0;
@@ -604,6 +610,10 @@ void SetFog(ITEM_INFO* item) {
 }
 
 void finish_level_effect(ITEM_INFO* item) {
+	// TEMP DEBUG (Kitten Adventure level-1-does-not-advance repro)
+	fprintf(stderr, "FINISH_LEVEL_EFFECT: gc=%u gfCurrentLevel=%d -> gfLevelComplete=%d\n",
+	        (uint32_t)GlobalCounter, gfCurrentLevel, gfCurrentLevel + 1);
+	fflush(stderr);
 	gfLevelComplete = gfCurrentLevel + 1;
 }
 
@@ -647,6 +657,24 @@ void RubbleFX(ITEM_INFO* item) {
 		AddActiveItem(int16_t(eq - items));
 		eq->status = ITEM_ACTIVE;
 		eq->flags |= IFL_CODEBITS;
+
+		// Bound the shake unless the object is one of the self-terminating
+		// kinds. EarthQuake()'s OCB 888 and 333 branches kill themselves
+		// after a set time, but its default branch never stops on its own -
+		// it just shakes for as long as the item stays triggered. A level
+		// with one earthquake object shared between a scripted scene and
+		// this rubble effect therefore ends up shaking forever once rubble
+		// falls, because the object's own untrigger sits back in the scene
+		// that owns it (Movement At The Monastery does exactly this: rubble
+		// during the bell push starts a tremor whose only off-switch is a
+		// one-shot trigger in a room Lara left long before).
+		//
+		// A timer makes TriggerActive expire it. One second matches the
+		// felt duration of the no-earthquake-object fallback just below,
+		// which is this effect's own definition of a rubble jolt.
+		if (eq->trigger_flags != 888 && eq->trigger_flags != 333 && !eq->timer) {
+			eq->timer = 30;
+		}
 	} else
 		camera.bounce = -150;
 
@@ -727,7 +755,20 @@ void KillActiveBaddies(ITEM_INFO* item) {
 	for (item_num = next_item_active; item_num != NO_ITEM; item_num = target_item->next_active) {
 		target_item = &items[item_num];
 
-		if (objects[target_item->object_number].intelligent) {
+		// TokyoSU-driven NPCs must be swept too. Until log 851 this port left
+		// plugin-reassigned ANIMATING slots NON-intelligent (log 456; they carry
+		// the plugin's `intelligent` since), and `intelligent` is the only thing
+		// this sweep looks at - so "kill all enemies" quietly spared every plugin
+		// creature. Kitten Adventure level 5 depends on it: the boss arena's
+		// invulnerable doppelganger (hp 10000) is removed by a HEAVY flipeffect
+		// 46 on the sector where the ball starts rolling, one sector before the
+		// ball activates the VULNERABLE doppelganger (hp 450). Without the
+		// sweep the old one survived and the player faced two doubles at once
+		// instead of the one the level's own message ("The double is vulnerable
+		// now.") describes. Same shape as log 456: a deliberate deviation
+		// silently removes the protections built on what was deviated from.
+		if (objects[target_item->object_number].intelligent ||
+		        NGTokyoSUIsDrivenNPCSlot(target_item->object_number)) {
 			target_item->status = ITEM_INVISIBLE;
 
 			if (item != ((void*)0xABCDEF)) {
@@ -741,36 +782,103 @@ void KillActiveBaddies(ITEM_INFO* item) {
 	flipeffect = -1;
 }
 
-void lara_hands_free(ITEM_INFO* item) {
-	lara.gun_status = LG_NO_ARMS;
+// T4P_DEBUG_HANDS_FREE=1 (log 1183): one line before and one after each run of
+// flipeffect 12 - Lara's gun state, and which object's mesh each hand shows
+// ("skin" = Lara's own hand, else the slot whose table holds that mesh).
+static void NGDebugHandsFreeTrace(const char* when) {
+	if (!T4P_GETENV("T4P_DEBUG_HANDS_FREE")) {
+		return;
+	}
 
-	// T4Plus: Bug fix for weapons getting stuck in perpetual animation loop.
-	if (get_game_mod_global_info()->fix_lara_hands_free_flipeffect_bugs) {
-		if (lara.gun_type != WEAPON_FLARE) {
-			lara.gun_type = WEAPON_NONE;
+	int32_t owner[2] = {-1, -1};
+	const int32_t hand[2] = {LM_LHAND, LM_RHAND};
+	for (int32_t h = 0; h < 2; h++) {
+		int16_t* ptr = lara.mesh_ptrs[hand[h]];
+		if (ptr == meshes[objects[T4PlusGetLaraSlotID()].mesh_index + 2 * hand[h]]) {
+			owner[h] = -2;
+			continue;
 		}
-		if (lara.request_gun_type != WEAPON_FLARE) {
-			lara.request_gun_type = WEAPON_NONE;
-		}
-
-		lara.left_arm.frame_number = 0;
-		lara.right_arm.frame_number = 0;
-
-		if (lara.gun_type != WEAPON_FLARE) {
-			lara.mesh_ptrs[LM_LHAND] = meshes[objects[0].mesh_index + 2 * LM_LHAND];
-			lara.mesh_ptrs[LM_RHAND] = meshes[objects[0].mesh_index + 2 * LM_RHAND];
-		}
-		lara.left_arm.frame_number = 0;
-		lara.right_arm.frame_number = 0;
-		lara.target = 0;
-		lara.right_arm.lock = 0;
-		lara.left_arm.lock = 0;
-
-		if (lara.weapon_item != NO_ITEM) {
-			KillItem(lara.weapon_item);
-			lara.weapon_item = NO_ITEM;
+		for (int32_t o = 0; o < NUMBER_OBJECTS; o++) {
+			if (objects[o].loaded && objects[o].nmeshes > hand[h] && meshes[objects[o].mesh_index + 2 * hand[h]] == ptr) {
+				owner[h] = o;
+				break;
+			}
 		}
 	}
+
+	char l[16], r[16];
+	if (owner[0] == -2) snprintf(l, sizeof(l), "skin"); else snprintf(l, sizeof(l), "slot%d", owner[0]);
+	if (owner[1] == -2) snprintf(r, sizeof(r), "skin"); else snprintf(r, sizeof(r), "slot%d", owner[1]);
+	fprintf(stderr, "HANDS_FREE: gc=%u %s anim=%d frame=%d gun_status=%d gun_type=%d request=%d last=%d hands L=%s R=%s holster=%d back_gun=%d weapon_item=%d\n",
+	        (uint32_t)GlobalCounter, when, (int32_t)lara_item->anim_number,
+	        (int32_t)(lara_item->frame_number - anims[lara_item->anim_number].frame_base),
+	        (int32_t)lara.gun_status, (int32_t)lara.gun_type, (int32_t)lara.request_gun_type, (int32_t)lara.last_gun_type,
+	        l, r, (int32_t)lara.holster, (int32_t)lara.back_gun, (int32_t)lara.weapon_item);
+	fflush(stderr);
+}
+
+// Lara's weapons put away on the spot (log 1183, the port's ruling).
+// Flipeffect 12 and the animation command FREEHANDS are one instruction in the
+// exe - `mov word [lara.gun_status],0` (0x437420 and 0x4307D4; TRNG patches
+// neither) - written for animations that start with her hands busy (vaults,
+// climbing out of water). When one fires with her guns OUT - an author forcing
+// an animation (the Cursed Conundrum's floor triggers fire flipeffect 12 with
+// flipeffect 80) - the exe leaves the pistols in her hands, unusable, until the
+// next draw and holster. That error of the original is corrected here: what a
+// normal holster leaves (hands, holsters or the gun on her back, no weapon item,
+// arms at rest) is set at once. A flare is left alone (it is held with hands
+// "free"), and nothing else is touched: her weapon choice and her hand meshes
+// stay - upstream's version cleared both on every vault, which dropped a hand
+// swapped in by flipeffect 100 (log 1183). The game_mod_config key
+// fix_lara_hands_free_flipeffect_bugs (default on) switches the correction off.
+void LaraHolsterDrawnWeaponsAtOnce(const char* source) {
+	if (!get_game_mod_global_info()->fix_lara_hands_free_flipeffect_bugs)
+		return;
+
+	if (lara.gun_status != LG_DRAW_GUNS && lara.gun_status != LG_UNDRAW_GUNS && lara.gun_status != LG_READY)
+		return;
+
+	switch (lara.gun_type) {
+		case WEAPON_PISTOLS:
+		case WEAPON_UZI:
+		case WEAPON_REVOLVER:
+			undraw_pistol_mesh_left(lara.gun_type);
+			undraw_pistol_mesh_right(lara.gun_type);
+			break;
+		case WEAPON_SHOTGUN:
+		case WEAPON_GRENADE:
+		case WEAPON_CROSSBOW:
+			undraw_shotgun_meshes(lara.gun_type);
+			break;
+		default:
+			return;
+	}
+
+	if (lara.weapon_item != NO_ITEM) {
+		KillItem(lara.weapon_item);
+		lara.weapon_item = NO_ITEM;
+	}
+
+	lara.left_arm.frame_number = 0;
+	lara.right_arm.frame_number = 0;
+	lara.left_arm.x_rot = lara.left_arm.y_rot = lara.left_arm.z_rot = 0;
+	lara.right_arm.x_rot = lara.right_arm.y_rot = lara.right_arm.z_rot = 0;
+	lara.target = 0;
+	lara.right_arm.lock = 0;
+	lara.left_arm.lock = 0;
+	lara.gun_status = LG_NO_ARMS;
+
+	if (T4P_GETENV("T4P_DEBUG_HANDS_FREE")) {
+		fprintf(stderr, "HANDS_FREE: gc=%u %s found guns out - holstered at once\n", (uint32_t)GlobalCounter, source);
+		fflush(stderr);
+	}
+}
+
+void lara_hands_free(ITEM_INFO* item) {
+	NGDebugHandsFreeTrace("before");
+	LaraHolsterDrawnWeaponsAtOnce("flipeffect 12");
+	lara.gun_status = LG_NO_ARMS;   // the exe's whole routine (0x437420)
+	NGDebugHandsFreeTrace("after");
 }
 
 void draw_right_gun(ITEM_INFO* item) {
@@ -876,20 +984,12 @@ void invisibility_on(ITEM_INFO* item) {
 
 void invisibility_off(ITEM_INFO* item) {
 	if (game_mod_config.global_info.tomo_enable_weather_flipeffect) {
-		switch (TriggerTimer) {
-			case 1: // Rain
-				t4p_rain_type = T4P_WEATHER_ENABLED_ALL_OUTSIDE;
-				t4p_snow_type = T4P_WEATHER_DISABLED;
-				break;
-			case 2: // Snow
-				t4p_rain_type = T4P_WEATHER_DISABLED;
-				t4p_snow_type = T4P_WEATHER_ENABLED_ALL_OUTSIDE;
-				break;
-			case 3: // No weather
-				t4p_rain_type = T4P_WEATHER_DISABLED;
-				t4p_snow_type = T4P_WEATHER_DISABLED;
-				break;
-		}
+		// effects.bin +0x477C: the timer's low byte is the new weather (1 rain,
+		// 2 snow, 3 none; anything else is ignored), and `flipeffect = -1` - the
+		// routine runs ONCE. Until log 784 it was left running here, so every
+		// later trigger with a timer of 1..3 changed the weather.
+		T4PlusTomoWeatherSet(TriggerTimer & 0xFF);
+		flipeffect = -1;
 	} else {
 		// TRLE
 		if (!item)
@@ -926,12 +1026,19 @@ void WaterFall(int16_t item_number) {
 	int32_t dx, dy, dz;
 
 	item = &items[item_number];
+
+	// FLEP 0x436FAA: the mist runs only while its item is triggered.
+	if (NGFlepExePatches()->waterfall_mist_needs_trigger && !TriggerActive(item))
+		return;
 	dx = item->pos.x_pos - lara_item->pos.x_pos;
 	dy = item->pos.y_pos - lara_item->pos.y_pos;
 	dz = item->pos.z_pos - lara_item->pos.z_pos;
 
 	if (dx >= -0x4000 && dx <= 0x4000 && dz >= -0x4000 && dz <= 0x4000 && dy >= -0x4000 && dy <= 0x4000) {
-		//empty func call here
+		// TRNG's patch 0x10D (0x43700E): an OCB other than 0 is TRNG's mist emitter,
+		// which leaves the stock mist and its sound out (log 1062).
+		if (NGMistEmitterByOcb(item))
+			return;
 
 		if (!(wibble & 0xC)) {
 			dx = (136 * phd_sin(item->pos.y_rot)) >> 12;
@@ -1029,13 +1136,12 @@ void DoLotsOfBlood(int32_t x, int32_t y, int32_t z, int16_t speed, int16_t ang, 
 }
 
 void Richochet(GAME_VECTOR* pos) {
-	TriggerRicochetSpark(pos, mGetAngle(pos->z, pos->x, lara_item->pos.z_pos, lara_item->pos.x_pos) >> 4, 3, 0);
+	TriggerRicochetSpark(pos, mGetAngle(pos->z, pos->x, lara_item->pos.z_pos, lara_item->pos.x_pos) >> 4, NGFlepExePatches()->ricochet_sparks_effect, 0);   // 3 (0x436BB8, log 784)
 	SoundEffect(SFX_LARA_RICOCHET, (PHD_3DPOS*)pos, SFX_DEFAULT);
 }
 
 void SoundEffects() {
 	OBJECT_VECTOR* sfx;
-	SoundSlot* slot;
 
 	for (int32_t i = 0; i < number_sound_effects; i++) {
 		sfx = &sound_effects[i];
@@ -1050,37 +1156,21 @@ void SoundEffects() {
 	if (NGIsUsingNGNewTriggers()) {
 		NGProcessConditions();
 	} else {
-		if (flipeffect != -1)
-			effect_routines[flipeffect](0);
-	}
-
-	if (!sound_active)
-		return;
-
-	for (int32_t i = 0; i < MAX_VOICES; i++) {
-		slot = &LaSlot[i];
-
-		if (slot->nSampleInfo < 0)
-			continue;
-
-		if ((sample_infos[slot->nSampleInfo].flags & 3) != 3) {
-			if (!S_SoundSampleIsPlayingOnChannel(i))
-				slot->nSampleInfo = -1;
-			else {
-				GetPanVolume(slot);
-				S_SoundSetPanAndVolume(i, (int16_t)slot->nPan, (uint16_t)slot->nVolume);
-			}
-		} else {
-			if (!slot->nVolume) {
-				S_SoundStopSample(i);
-				slot->nSampleInfo = -1;
+		if (flipeffect != -1) {
+			// Defense in depth: never index past the routine table (wild
+			// call). Covers corrupt savegames and bogus trigger data.
+			if (flipeffect >= FIRST_FURR_FLIPEFFECT && flipeffect < LAST_FURR_FLIPEFFECT) {
+				furr_run_triggered(flipeffect);   // a TREP game's own (log 1299: up to 1070, and T4Larson's rules)
+			} else if (flipeffect >= 0 && flipeffect < num_effect_routines) {
+				effect_routines[flipeffect](0);
 			} else {
-				S_SoundSetPanAndVolume(i, (int16_t)slot->nPan, (uint16_t)slot->nVolume);
-				S_SoundSetPitch(i, slot->nPitch);
-				slot->nVolume = 0;
+				Log(0, "SoundEffects: flipeffect %d out of range, resetting!", flipeffect);
+				flipeffect = -1;
 			}
 		}
 	}
+
+	SOUND_EndScene();   // the exe's SoundEffects ends with `jmp SOUND_EndScene` (0x436B87)
 }
 
 int32_t ItemNearLara(PHD_3DPOS* pos, int32_t rad) {
@@ -1103,9 +1193,56 @@ int32_t ItemNearLara(PHD_3DPOS* pos, int32_t rad) {
 
 // TRLE
 
+// TREP's cold breath (0x44918F -> 0xC485BF, log 795): gun-smoke puffs from the
+// head. Standing, surface-treading, crouching and on all fours (animations 103,
+// 110, 222, 263) one puff a frame from frame 30 / 21 / 32 / 28 on; otherwise a
+// counter runs by 1 + |animation speed| / 16 a frame, wraps at 0x70, and two
+// puffs a frame come while it is 0x50 or more and Lara is alive.
+static void TrepBreathPuff() {
+	PHD_VECTOR p = { 0, -2, 80 };
+	GetLaraJointPos(&p, LMX_HEAD);
+	TriggerGunSmoke(p.x, p.y, p.z, 0, 0, 0, 0, 1, 16);
+}
+
+static void TrepLaraBreath() {
+	static int32_t counter;
+
+	if (lara.water_status == 1 || !T4PlusDoesRoomCauseColdBreath(&room[lara_item->room_number]))
+		return;
+
+	const ANIM_STRUCT *anim = &anims[lara_item->anim_number];
+	int32_t frame = lara_item->frame_number - anim->jump_frame_num, from;
+
+	switch (lara_item->anim_number) {
+	case 103: from = 30; break;
+	case 110: from = 21; break;
+	case 222: from = 32; break;
+	case 263: from = 28; break;
+	default: {
+		int32_t speed = (int16_t)(anim->velocity >> 16);
+		counter += 1 + (abs(speed) >> 4);
+		if (counter >= 0x70)
+			counter = 0;
+		if (counter >= 0x50 && lara_item->hit_points > 0) {
+			TrepBreathPuff();
+			TrepBreathPuff();
+		}
+		return;
+	}
+	}
+
+	if (frame >= from)
+		TrepBreathPuff();
+}
+
 void LaraBreath(ITEM_INFO* item) {
 	PHD_VECTOR p;
 	PHD_VECTOR v;
+
+	if (NGFlepExePatches()->trep_cold_breath) {
+		TrepLaraBreath();
+		return;
+	}
 
 	if (lara.water_status == 1 || lara_item->hit_points < 0 || !(T4PlusDoesRoomCauseColdBreath(&room[lara_item->room_number])))
 		return;

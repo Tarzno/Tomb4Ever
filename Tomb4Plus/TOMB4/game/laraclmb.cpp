@@ -9,6 +9,92 @@
 
 #include "trng/trng.h"
 #include "../specific/3dmath.h"
+#include "trng/trng_flep_patches.h"
+#include "../specific/file.h"
+
+// FLEP "Ladder to crawlspace" (log 749): with both sides of the ledge tested,
+// does Lara go into the crawlspace (state 71) instead of pulling up? The two
+// builds of the patch decide differently (trng_flep_patches.h).
+static bool LadderLeadsToCrawlspace(int32_t result_r, int32_t result_l) {
+	switch (NGFlepExePatches()->ladder_to_crawlspace) {
+	case 1:
+		return result_r == -2 || result_l == -2;
+	case 2:
+		return !(result_r == -1 && result_l == -1);
+	}
+	return false;
+}
+
+
+// TREP's ladder exits (trng_flep_patches.h, log 793) fire only in the second
+// LaraTestClimbUpPos call of lara_col_climbstnc - the left-hand probe.
+static bool trep_climbstnc_second_call = false;
+
+static void TrepLadderExit(ITEM_INFO* item, int16_t anim, const char* what) {
+	if (anim < 0 || anim >= num_anims)
+		return;
+	item->anim_number = anim;
+	item->frame_number = anims[anim].frame_base;
+	if (T4P_GETENV("T4P_DEBUG_LADDER_EXIT")) {
+		fprintf(stderr, "LADDEREXIT: gc=%u %s -> animation %d at (%d,%d,%d)\n", (uint32_t)GlobalCounter, what, (int32_t)anim,
+		        item->pos.x_pos, item->pos.y_pos, item->pos.z_pos);
+		fflush(stderr);
+	}
+}
+
+// The monkey-swing stub also wants DL != 0, a register GetCeiling (0x44AD20)
+// happens to leave. Followed through that routine's second half - down the
+// pit rooms, then the sector's floordata: DL is the type of the last entry
+// read (never 0), except after a trigger whose last object action names an
+// item with no ceiling routine (`mov edx,[objects[..].ceiling]` = 0). With a
+// ceiling routine it is that routine's address or whatever it left; with no
+// floordata at all it is left over from the height arithmetic. Both are taken
+// as non-zero here.
+static bool TrepCeilingProbeLeavesDL(FLOOR_INFO* floor, int32_t x, int32_t z) {
+	int32_t guard = 0;
+	while (floor->pit_room != 0xFF && guard++ < MAX_ROOMS) {
+		if (CheckNoColFloorTriangle(floor, x, z) == 1)
+			break;
+		ROOM_INFO* r = &room[floor->pit_room];
+		floor = &r->floor[((z - r->z) >> WALL_SHIFT) + r->x_size * ((x - r->x) >> WALL_SHIFT)];
+	}
+	if (!floor->index)
+		return true;
+	bool dl = true;
+	int16_t* data = &floor_data[floor->index];
+	int16_t type;
+	do {
+		type = *data++;
+		dl = true;
+		switch (type & 0x1F) {
+		case TRIGGER_TYPE: {
+			data++;
+			int16_t trigger;
+			do {
+				trigger = *data++;
+				int32_t kind = (trigger >> 10) & 0xF;
+				if (kind == TO_OBJECT) {
+					int32_t n = trigger & 0x3FF;
+					dl = n < ITEM_COUNT && objects[items[n].object_number].ceiling != nullptr;
+				} else if (kind == TO_CAMERA || kind == TO_FLYBY) {
+					trigger = *data++;
+				}
+			} while (!(trigger & 0x8000));
+			break;
+		}
+		case LAVA_TYPE:
+		case CLIMB_TYPE:
+		case MONKEY_TYPE:
+		case TRIGTRIGGER_TYPE:
+		case MINER_TYPE:
+			break;
+		default:
+			data++;
+			break;
+		}
+	} while (!(type & 0x8000));
+	return dl;
+}
 
 static int16_t LeftIntRightExtTab[4] = { BLOCK_SIZE * 2, CLICK_SIZE, HALF_BLOCK_SIZE, BLOCK_SIZE };
 static int16_t LeftExtRightIntTab[4] = { HALF_BLOCK_SIZE, BLOCK_SIZE, BLOCK_SIZE * 2, CLICK_SIZE };
@@ -108,17 +194,30 @@ void lara_col_climbstnc(ITEM_INFO* item, COLL_INFO* coll) {
 
 		item->goal_anim_state = AS_CLIMBSTNC;
 		result_r = LaraTestClimbUpPos(item, coll->radius, coll->radius + 120, &shift_r, &ledge_r);
-		result_l = LaraTestClimbUpPos(item, coll->radius, coll->radius - 120, &shift_l, &ledge_l);
+		// exe 0x42C400: `mov ecx,-78h; sub ecx,radius` - the upstream source had
+		// `radius - 120`, 200 units right of where the original probes (log 793).
+		trep_climbstnc_second_call = true;
+		result_l = LaraTestClimbUpPos(item, coll->radius, -(coll->radius + 120), &shift_l, &ledge_l);
+		trep_climbstnc_second_call = false;
 
 		if (!result_r || !result_l)
 			return;
 
 		if (result_r < 0 || result_l < 0) {
 			if (abs(ledge_l - ledge_r) <= 120) {
+				// FLEP "Ladder to crawlspace" (0x42C499, log 749).
+				if (LadderLeadsToCrawlspace(result_r, result_l)) {
+					item->goal_anim_state = AS_DUCK;
+					return;
+				}
+
 				item->goal_anim_state = AS_NULL;
 				item->pos.y_pos += (ledge_l + ledge_r) / 2 - CLICK_SIZE;
-				return;
 			}
+
+			// 0x42C493 `jg`: a top that is not level under both hands stops her; she
+			// climbed on into it before (log 1055).
+			return;
 		}
 
 		if (shift_r) {
@@ -143,7 +242,8 @@ void lara_col_climbstnc(ITEM_INFO* item, COLL_INFO* coll) {
 		item->goal_anim_state = AS_CLIMBSTNC;
 		item->pos.y_pos += CLICK_SIZE;
 		result_r = LaraTestClimbPos(item, coll->radius, coll->radius + 120, -HALF_BLOCK_SIZE, HALF_BLOCK_SIZE, &shift_r);
-		result_l = LaraTestClimbPos(item, coll->radius, coll->radius - 120, -HALF_BLOCK_SIZE, HALF_BLOCK_SIZE, &shift_l);
+		// exe 0x42C505: `mov eax,-78h; sub eax,radius` (log 793, as above).
+		result_l = LaraTestClimbPos(item, coll->radius, -(coll->radius + 120), -HALF_BLOCK_SIZE, HALF_BLOCK_SIZE, &shift_l);
 		item->pos.y_pos -= CLICK_SIZE;
 
 		if (!result_r || !result_l)
@@ -196,6 +296,12 @@ void lara_col_climbing(ITEM_INFO* item, COLL_INFO* coll) {
 			AnimateLara(item);
 
 			if (abs(ledge_r - ledge_l) <= 120) {
+				// FLEP "Ladder to crawlspace" (0x42D197, log 749).
+				if (LadderLeadsToCrawlspace(result_r, result_l)) {
+					item->goal_anim_state = AS_DUCK;
+					return;
+				}
+
 				item->goal_anim_state = AS_NULL;
 				item->pos.y_pos += (ledge_r + ledge_l) / 2 - CLICK_SIZE;
 			}
@@ -480,8 +586,13 @@ int32_t LaraTestClimbUpPos(ITEM_INFO* item, int32_t front, int32_t right, int32_
 	floor = GetFloor(x, y, z, &room_number);
 	c = CLICK_SIZE - y + GetCeiling(floor, x, y, z);
 
-	if (c > 70)
+	if (c > 70) {
+		// TREP "ladder to monkey swing" (0x42C73E, log 793).
+		if (trep_climbstnc_second_call && NGFlepExePatches()->trep_ladder_monkey_anim && lara.CanMonkeySwing &&
+		        TrepCeilingProbeLeavesDL(floor, x, z))
+			TrepLadderExit(item, NGFlepExePatches()->trep_ladder_monkey_anim, "ladder to monkey swing");
 		return 0;
+	}
 
 	if (c > 0)
 		*shift = c;
@@ -507,6 +618,18 @@ int32_t LaraTestClimbUpPos(ITEM_INFO* item, int32_t front, int32_t right, int32_
 			*shift = h;
 			return -1;
 		}
+
+		// FLEP "Ladder to crawlspace" (stub behind 0x42C7E3, log 749): an opening
+		// of 512..762 is a crawlspace. Stock answers 0 here.
+		if (NGFlepExePatches()->ladder_to_crawlspace && h - c >= HALF_BLOCK_SIZE) {
+			*shift = h;
+			return -2;
+		}
+
+		// TREP "ladder to crawlspace" (0x42C7E3, log 793): the answer stays 0.
+		if (trep_climbstnc_second_call && NGFlepExePatches()->trep_ladder_crawl_anim &&
+		        h - c >= NGFlepExePatches()->trep_ladder_crawl_min)
+			TrepLadderExit(item, NGFlepExePatches()->trep_ladder_crawl_anim, "ladder to crawlspace");
 	} else {
 		if (h > 0 && h > *shift)
 			*shift = h;

@@ -15,6 +15,7 @@
 
 #include "../../../tomb4/mod_config.h"
 #include "../../trng/trng.h"
+#include "../../trng/trng_script_parser.h"
 
 static BITE_INFO templar_hit{ 0, 0, 0, 11 };
 
@@ -141,7 +142,8 @@ void TemplarControl(int16_t item_number) {
 						mesh = &r->mesh[i];
 
 						MOD_LEVEL_STATIC_INFO* static_info = &get_game_mod_level_statics_info(gfCurrentLevel)->static_info[mesh->static_number];
-						if (!((pos.z ^ mesh->z) & ~0x3FF) && !((pos.x ^ mesh->x) & ~0x3FF) && static_info->creatures_can_shatter) {
+						if (!((pos.z ^ mesh->z) & ~0x3FF) && !((pos.x ^ mesh->x) & ~0x3FF) && static_info->creatures_can_shatter &&
+						        NGShatterAllowsCreature(mesh, KNIGHTS_TEMPLAR)) {
 							ShatterObject(0, mesh, -64, lara_item->room_number, 0);
 							if (static_info->shatter_sound_id >= 0) {
 								SoundEffect(static_info->shatter_sound_id, &item->pos, SFX_DEFAULT);

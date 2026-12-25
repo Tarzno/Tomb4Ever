@@ -13,6 +13,7 @@
 #include "../../lara.h"
 #include "../../gameflow.h"
 #include "../../../tomb4/mod_config.h"
+#include "../../trep/trep_extras.h"
 
 static BITE_INFO baboon_hit = { 10, 10, 11, 4 };
 
@@ -57,8 +58,10 @@ void BaboonControl(int16_t item_number) {
 				item->anim_number = objects[BABOON_NORMAL].anim_index + 14;
 				item->frame_number = anims[item->anim_number].frame_base;
 				item->current_anim_state = 11;
-			} else if (item->current_anim_state == 11 && item->frame_number == anims[item->anim_number].frame_end)
-				ReTriggerBaboon(item_number);
+			} else if (item->current_anim_state == 11 && item->frame_number == anims[item->anim_number].frame_end) {
+				if (!trep_extras.baboon_stays_dead)   // 0x401F12 (log 1300)
+					ReTriggerBaboon(item_number);
+			}
 		} else {
 			GetAITarget(baboon);
 
@@ -227,13 +230,18 @@ void BaboonControl(int16_t item_number) {
 							baboon->enemy = 0;
 						} else if (item2->object_number == AI_AMBUSH && item->frame_number == anims[item->anim_number].frame_base + 12) {
 							item->ai_bits = 0;
-							item2 = &items[item->carried_item];
-							item2->pos.x_pos = item->pos.x_pos;
-							item2->pos.y_pos = item->pos.y_pos;
-							item2->pos.z_pos = item->pos.z_pos;
-							ItemNewRoom(item->carried_item, item->room_number);
-							item->carried_item = -1;
-							item2->ai_bits = GUARD;
+							// A baboon that reached its AI_AMBUSH without having taken
+							// a key carries item -1; the exe puts items[-1] down. There
+							// is nothing to put down (review round 2, entry 20).
+							if (item->carried_item != NO_ITEM) {
+								item2 = &items[item->carried_item];
+								item2->pos.x_pos = item->pos.x_pos;
+								item2->pos.y_pos = item->pos.y_pos;
+								item2->pos.z_pos = item->pos.z_pos;
+								ItemNewRoom(item->carried_item, item->room_number);
+								item->carried_item = -1;
+								item2->ai_bits = GUARD;
+							}
 							baboon->enemy = 0;
 						} else {
 							baboon->maximum_turn = 0;
@@ -314,7 +322,7 @@ void BaboonControl(int16_t item_number) {
 					else
 						item->pos.y_rot += DEGREES_TO_ROTATION(7);
 
-					if (!baboon->flags && item->touch_bits & 0x90) {
+					if (!baboon->flags && item->touch_bits & 0x1800) {   // his hands (0x4026BE); the decomp: 0x90 (log 1054)
 						lara_item->hit_points -= mod_object_customization->damage_1;
 						lara_item->hit_status = 1;
 						CreatureEffectT(item, &baboon_hit, 10, -1, DoBloodSplat);
@@ -363,7 +371,7 @@ void ReTriggerBaboon(int16_t item_number) {
 	ExplodeBaboon(item);
 	item->pos.x_pos = (item->item_flags[0] & 0xFF) << 10 | 0x200;
 	item->pos.y_pos = item->item_flags[1] << 8;
-	item->pos.z_pos = (item->item_flags[0] & 0xFFFFFF00) << 2 | 0x200;
+	item->pos.z_pos = (item->item_flags[0] & 0xFF00) << 2 | 0x200;   // unsigned (0x402857): a negative one put it outside the level
 	IsRoomOutside(item->pos.x_pos, item->pos.y_pos, item->pos.z_pos);
 
 	if (item->room_number != IsRoomOutsideNo)

@@ -21,7 +21,7 @@ static BITE_INFO right_hand = { 0, 128, 0, 2 };
 static BITE_INFO left_hand = { 0, 128, 0, 4 };
 static BITE_INFO right_hit = { 0, 0, 0, 2 };
 static BITE_INFO left_hit = { 0, 0, 0, 4 };
-static BITE_INFO tail_hit = { 0, 0, 0, 15 };
+static BITE_INFO tail_hit = { 0, 0, 0, 21 };   // 0x4AB150 (the decomp had 15 - a hex 0x15 read as decimal, log 1054)
 
 void TriggerHarpyMissileFlame(int16_t fx_number, int32_t xv, int32_t yv, int32_t zv) {
 	SPARKS* sptr;
@@ -176,9 +176,10 @@ void TriggerHarpyFlame(int16_t item_number, uint8_t NodeNumber, int16_t size) {
 	sptr->FxObj = (uint8_t)item_number;
 	sptr->NodeNumber = NodeNumber;
 	sptr->Scalar = 2;
-	sptr->Size = uint8_t((GetRandomControl() & 0xF) + size);
+	dx = (GetRandomControl() & 0xF) + size;   // (dSize from the whole number, as TriggerSethFlame)
+	sptr->Size = (uint8_t)dx;
 	sptr->sSize = sptr->Size;
-	sptr->dSize = sptr->Size >> 4;
+	sptr->dSize = uint8_t(dx >> 4);
 }
 
 void DoHarpyEffects(ITEM_INFO* item, int16_t item_number) {
@@ -293,31 +294,47 @@ void HarpyControl(int16_t item_number) {
 	if (item->hit_points <= 0) {
 		item->hit_points = 0;
 
-		if (item->current_anim_state != 9) {
-			if (item->current_anim_state != 10) {
-				if (item->current_anim_state == 11) {
-					item->pos.x_rot = 0;
-					item->pos.y_pos = item->floor;
-				} else {
-					item->anim_number = objects[HARPY].anim_index + 5;
-					item->frame_number = anims[item->anim_number].frame_base;
-					item->current_anim_state = 9;
-					item->gravity_status = 1;
-					item->speed = 0;
-					item->pos.x_rot = 0;
-				}
-			}
-		} else
-			item->goal_anim_state = 10;
+		// tomb4.exe 0x407a84 switches on (current_anim_state - 9). The state-9
+		// case at 0x407ae8 sets the goal to 10 and then **FALLS THROUGH** into
+		// the state-10 landing test at 0x407aee - the two are not exclusive.
+		// This port had the landing test behind an `if (state == 10)` guard, and
+		// that one guard is why harpy corpses never disappeared:
+		//
+		//   * no HARPY animation carries state 10 (checked in Movement At The
+		//     Monastery: the slot's thirteen animations are states
+		//     5,5,5,2,2,9,12,4,12,11,4,5,0), so `goal = 10` can never dispatch;
+		//   * the ONLY way out of state 9 in the animation data is the state
+		//     change on the death-fall animation, `goal 11 -> anim rel 9`,
+		//     armed on its last frame;
+		//   * anim rel 9 is the one carrying **ACMD_KILL**, and ACMD_KILL is the
+		//     engine's only route into corpse removal (control.cpp sets
+		//     `after_death = 1` there, draw.cpp fades it and KillItem()s at 128).
+		//
+		// So a guarded landing test left the harpy looping its fall animation
+		// for ever at full opacity - which is what the "the eagles never vanish"
+		// report was, and what the corpse-timeout net in box.cpp was papering
+		// over. Restore the fall-through and the original mechanism works.
+		if (item->current_anim_state == 9 || item->current_anim_state == 10) {
+			if (item->current_anim_state == 9)
+				item->goal_anim_state = 10;
 
-		if (item->current_anim_state == 10) {
 			if (item->pos.y_pos >= item->floor) {
 				item->pos.y_pos = item->floor;
+				item->gravity_status = 0;
 				item->fallspeed = 0;
 				item->goal_anim_state = 11;
-				item->gravity_status = 0;
 			}
 
+			item->pos.x_rot = 0;
+		} else if (item->current_anim_state == 11) {
+			item->pos.x_rot = 0;
+			item->pos.y_pos = item->floor;
+		} else {
+			item->anim_number = objects[HARPY].anim_index + 5;
+			item->frame_number = anims[item->anim_number].frame_base;
+			item->current_anim_state = 9;
+			item->gravity_status = 1;
+			item->speed = 0;
 			item->pos.x_rot = 0;
 		}
 	} else {
@@ -502,7 +519,7 @@ void HarpyControl(int16_t item_number) {
 
 	CreatureTilt(item, 0);
 	CreatureJoint(item, 0, head);
-	CreatureJoint(item, 1, torso_y);
-	CreatureJoint(item, 2, torso_x);
+	CreatureJoint(item, 1, torso_x);   // 0x407F9E..0x407FC0: the tilt second, the turn third (log 1054)
+	CreatureJoint(item, 2, torso_y);
 	CreatureAnimation(item_number, angle, 0);
 }

@@ -1,0 +1,14 @@
+{
+    "global_info":{
+        "manifest_compatibility_version":1,
+        "game_name":"The Cursed Conundrum",
+        "authors":"911",
+        "release_date":"08/06/2024",
+        "game_user_dir_name":"TheCursedConundrum",
+        "trng_version_major":1,
+        "trng_version_minor":3,
+        "trng_version_maintainence":0,
+        "trng_version_build":7,
+        "trng_version_is_plus":false
+    }
+}

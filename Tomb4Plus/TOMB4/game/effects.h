@@ -17,6 +17,7 @@ void LaraLocationPad(ITEM_INFO* item);
 void GhostTrap(ITEM_INFO* item);
 void KillActiveBaddies(ITEM_INFO* item);
 void lara_hands_free(ITEM_INFO* item);
+void LaraHolsterDrawnWeaponsAtOnce(const char* source);   // log 1183
 void draw_right_gun(ITEM_INFO* item);
 void draw_left_gun(ITEM_INFO* item);
 void shoot_right_gun(ITEM_INFO* item);
@@ -48,6 +49,7 @@ extern int32_t GlobalFogOff;
 extern int32_t number_sound_effects;
 extern int32_t FogTableColor[FOG_TABLE_SIZE];
 extern void(*effect_routines[])(ITEM_INFO* item);
+extern const int32_t num_effect_routines;
 
 // TRLE
 extern void LaraBreath(ITEM_INFO* item);

@@ -8,6 +8,7 @@
 #include "../../items.h"
 #include "../../../specific/function_stubs.h"
 #include "../../effects.h"
+#include "../../trng/trng_script_parser.h"   // ng_script_is_trng
 #include "../../lara.h"
 #include "../../deltapak.h"
 #include "../../gameflow.h"
@@ -145,7 +146,9 @@ void BigScorpionControl(int16_t item_number) {
 		if (item->ai_bits)
 			GetAITarget(scorpion);
 		else {
-			if (scorpion->hurt_by_lara && item->current_anim_state != 8)
+			// TRNG (patch 0x12C at 0x40EAC3, 1.3.0.7 0x100da06a): a scorpion with OCB 33 goes
+			// for Lara only, whatever the test above says (log 1060).
+			if ((scorpion->hurt_by_lara && item->current_anim_state != 8) || (ng_script_is_trng && item->trigger_flags == 33))
 				scorpion->enemy = lara_item;
 			else {
 				scorpion->enemy = 0;
@@ -222,6 +225,7 @@ void BigScorpionControl(int16_t item_number) {
 			case 4:
 			case 5:
 				hp = lara_item->hit_points;
+				scorpion->maximum_turn = 0;   // 0x40ECE5 (log 1054)
 
 				if (abs(info.angle) < DEGREES_TO_ROTATION(2))
 					item->pos.y_rot += info.angle;
@@ -231,7 +235,7 @@ void BigScorpionControl(int16_t item_number) {
 					item->pos.y_rot += DEGREES_TO_ROTATION(2);
 
 				if (!scorpion->flags && enemy && enemy != lara_item && info.distance < 0x1C6E39) {
-					enemy->hit_points -= 15;
+					enemy->hit_points -= get_game_mod_enemy_damage(TROOPS, 2, 15);
 
 					if (enemy->hit_points <= 0) {
 						item->goal_anim_state = 7;

@@ -176,9 +176,13 @@ int32_t TestWall(ITEM_INFO* item, int32_t front, int32_t right, int32_t down);
 void LaraCollideStop(ITEM_INFO* item, COLL_INFO* coll);
 void SnapLaraToEdgeOfBlock(ITEM_INFO* item, COLL_INFO* coll, int16_t angle);
 bool LaraHangTest(ITEM_INFO* item, COLL_INFO* coll);
+// Is Lara's pitch (x_rot) the crawl's lean? The original never has one above water: a
+// save holds 0 for it, the pickups do not count it (log 1042).
+bool T4PLaraIsLeaning();
 
-extern void (*lara_control_routines[])(ITEM_INFO* item, COLL_INFO* coll);
-extern void (*lara_collision_routines[])(ITEM_INFO* item, COLL_INFO* coll);
+#define NUM_LARA_STATE_SLOTS 256
+extern void (*lara_control_routines[NUM_LARA_STATE_SLOTS])(ITEM_INFO* item, COLL_INFO* coll);
+extern void (*lara_collision_routines[NUM_LARA_STATE_SLOTS])(ITEM_INFO* item, COLL_INFO* coll);
 
 extern LARA_INFO lara;
 extern ITEM_INFO* lara_item;

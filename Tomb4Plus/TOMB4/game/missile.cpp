@@ -8,10 +8,15 @@
 #include "effects.h"
 #include "../specific/3dmath.h"
 #include "camera.h"
+#include "trng/trng_flep_patches.h"
 
 int32_t ExplodeFX(FX_INFO* fx, int32_t NoXZVel, int16_t Num) {
 	int16_t** meshpp;
 
+	// FLEP's vertex shader (0x409110, log 898): a body part's debris take the
+	// stamp the part carries (ExplodingDeath2).
+	if (NGFlepExePatches()->vertex_shader_base)
+		ng_flep_vs.stamp = fx->counter;
 	meshpp = &meshes[fx->frame_number];
 	ShatterItem.YRot = fx->pos.y_rot;
 	ShatterItem.meshp = *meshpp;
@@ -36,7 +41,7 @@ void ControlBodyPart(int16_t fx_number) {
 	oy = fx->pos.y_pos;
 
 	if (fx->speed)
-		fx->pos.x_rot += fx->fallspeed << 2;
+		fx->pos.x_rot += fx->fallspeed << 5;   // 0x4091C3 (the decomp: << 2, an eighth of the tumble - log 1054)
 
 	fx->fallspeed += 6;
 

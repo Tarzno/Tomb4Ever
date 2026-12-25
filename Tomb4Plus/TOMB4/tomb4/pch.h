@@ -46,4 +46,18 @@
 
 #include "../resource.h"
 
+#include <stdlib.h>
+
+// Cached environment lookup for the T4P_DEBUG_* diagnostics.
+//
+// getenv() takes the environment lock and scans every variable with a string
+// compare. The debug hooks called it on every use, and about 330 of the ~780
+// call sites sit on per-frame paths - some per sorted polygon, per mesh, per
+// glyph (code review 2026-11-13). Each call site now looks its variable up
+// ONCE, on first use, and keeps the pointer: nothing in the engine changes the
+// environment after start-up, so the answer cannot go stale.
+//
+// `name` must be a string literal (it is captured by the per-site lambda).
+#define T4P_GETENV(name) ([]() -> char* { static char* const t4p_env_value = getenv(name); return t4p_env_value; }())
+
 #endif //PCH_H

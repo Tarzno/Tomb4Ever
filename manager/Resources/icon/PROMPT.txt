@@ -1,0 +1,17 @@
+The app's icon (log 1289, candidate G3): a black figure with a whitish halo on a dark grey plate.
+
+1. The picture (source.png): Z-Image Turbo in ComfyUI, 1024 x 1024, 9 steps, cfg 1, res_multistep / simple, shift 3,
+   seed 11:  manager/tools/icon_candidates.py e1 11 "<prompt>"
+2. The figure cut out of it and set on the plate:
+   swift manager/tools/make_icon_silhouette.swift manager/Resources/icon/source.png <folder.iconset> fill=0.88 top=0.36 bottom=0.20 halo=0.06 glow=4
+3. iconutil -c icns <folder.iconset> -o manager/Resources/AppIcon.icns ; then manager/make_app.sh (the app not running).
+
+Prompt:
+Extremely simple minimalist app icon. Plain flat medium grey background, nothing else on it. In the centre the solid pure black silhouette of a female adventurer seen from behind, standing tall with legs slightly apart, long braided ponytail down her back, shorts, boots, holsters on her thighs, a pistol held low in each hand. The figure is large and fills almost the whole height of the picture. A soft whitish glow surrounds the whole silhouette like a halo and fades into the grey. No detail inside the silhouette, no ground, no scenery, no frame, no text, no letters, no logo. Flat minimalist vector style, centered, square format.
+
+candidates/ holds everything else that was made, with the sheets that show each at 400, 64 and 32 points:
+  A1-A4, B1 (log 1288): a silhouette in a tomb's lit doorway before a pyramid (A1 was the icon for an hour; a1-source.png), a figure
+            before a sun, crossed pistols.
+  D1-D6:    A3's idea without Egypt - the figure in a carved stone frame (prompts-D1-D6.sh.txt).
+  E1-E6:    plain silhouettes on grey as Z-Image drew them (prompts-E1-E6.sh.txt); G1-G6: figures cut out of D6 and E1-E4 and set on
+            grey plates (G-recipes.txt). G3 = E1's figure.

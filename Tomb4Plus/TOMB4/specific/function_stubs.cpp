@@ -204,9 +204,39 @@ void GlobalLog(const char* s, ...) {
 #endif
 }
 
+// Log()'s first argument is a verbosity level, and until now nothing looked at
+// it: every call printed to the terminal. Level 0/1 is where the errors and the
+// whole NGLog family live (NGLog funnels everything through Log(0, ...)), 2 is
+// notable one-off progress, and 4 and above is bulk tracing - every texture
+// released, every sound sample created, and T4PFileOpen's line per file opened.
+//
+// That last one is why a savegame printed ~30 identical
+// "T4PFileOpen - ...Plugin_AutomaticFov.dll" lines: the SAVE panel draws the
+// inventory ring, and the ring's FOV check probed for that DLL once per drawn
+// item per frame. The probe itself is now cached (see newinv.cpp), but the
+// terminal should not have been carrying file-open tracing in the first place.
+//
+// Default to 2, and let a session raise it back when that is the diagnostic it
+// wants: T4P_LOG_LEVEL=9 restores the old firehose.
+uint32_t T4PLogLevelThreshold() {
+	static int32_t cached = -1;
+	if (cached < 0) {
+		cached = 2;
+		if (const char *env = T4P_GETENV("T4P_LOG_LEVEL")) {
+			cached = atoi(env);
+			if (cached < 0)
+				cached = 0;
+		}
+	}
+	return (uint32_t)cached;
+}
+
 void Log(uint32_t type, const char* s, ...) {
 	va_list list;
 	char log_buffer[8192];
+
+	if (type > T4PLogLevelThreshold())
+		return;
 
 	va_start(list, s);
 	vsprintf(log_buffer, s, list);
@@ -224,7 +254,13 @@ void Log(uint32_t type, const char* s, ...) {
 		GlobalLog(log_buffer);
 	}
 #else
-	printf(log_buffer);
-	printf("\n");
+	// log_buffer is already formatted - it must NOT be used as a format string
+	// itself. Level data reaches this buffer verbatim (NGLog prints script
+	// strings with "%s"), and this level's own NG string 302 is "Bells %d/9",
+	// so printf(log_buffer) re-interpreted that %d and read a garbage argument
+	// off the stack: the log read "Bells 1863894864/9", with a different number
+	// every run. A level string containing %s or %n could crash or corrupt
+	// memory the same way.
+	printf("%s\n", log_buffer);
 #endif
 }

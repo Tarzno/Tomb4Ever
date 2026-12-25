@@ -4,6 +4,14 @@
 const int32_t DEFAULT_GLYPH_SCALE_WIDTH = 512;
 const int32_t DEFAULT_GLYPH_SCALE_HEIGHT = 240;
 
+// Current level font's glyph scale (from the manifest font info); callers of
+// PrintStringScaled must normalize with DEFAULT/custom like PrintString does.
+extern int32_t custom_glyph_scale_width;
+extern int32_t custom_glyph_scale_height;
+
+// Vertical extent (screen pixels, pre-scale) the current font's glyphs span.
+int32_t GetFontGlyphSpan();
+
 #define CHAR_TABLE_COUNT 106
 
 static const CHARDEF DEFAULT_CHAR_TABLE[CHAR_TABLE_COUNT] = {
@@ -116,15 +124,52 @@ static const CHARDEF DEFAULT_CHAR_TABLE[CHAR_TABLE_COUNT] = {
 };
 
 void InitFont();
+// Retints FontShades slot 9 (TRNG NG-extra narration/subtitle text) to a
+// specific 24-bit RGB (0x00RRGGBB) - see text.cpp's own comment for why
+// this exists (the classic-font pipeline has no per-call RGB parameter,
+// only a palette index into a small fixed shade table).
+void SetNGSubtitleFontColor(uint32_t rgb_color);
+// The colour it was last given, 0xRRGGBB.
+uint32_t NGSubtitleFontColorNow();
 void UpdatePulseColour();
 int32_t GetStringLength(const char* string, int32_t* top, int32_t* bottom);
+// Scaled sibling of the above, for callers that draw with PrintStringScaled and
+// so cannot use the level's default glyph scale to measure.
+//
+// `top` comes back NEGATIVE and `bottom` positive: PrintString's y is a
+// BASELINE, not the text's top edge (DrawCharScaled places each glyph at
+// y + def->y_offset, and y_offset is negative). Text therefore occupies
+// y+top .. y+bottom - to put its top edge at a given screen row, solve
+// y = row - top.
+int32_t GetStringLengthScaled(const char* string, int32_t* top, int32_t* bottom, float glyph_scale_width, float glyph_scale_height);
+int32_t TrngLineExtraPx(float glyph_scale_width, float glyph_scale_height);
 void DrawChar(int32_t x, int32_t y, uint16_t col, CHARDEF* def);
 void PrintStringScaled(int32_t x, int32_t y, uint8_t col, const char* string, uint16_t flags, float glyph_scale_width, float glyph_scale_height);
 void PrintString(int32_t x, int32_t y, uint8_t col, const char* string, uint16_t flags);
+
+// TRNG's text-size byte, bit 0x40: FT_NO_BORDERS in the plugin SDK,
+// FT_SIZE_NO_BORDER ($0400) in a script's FT word, SC_ value 7 ("half size, no
+// borders" - the DLL's table 0x10168818 gives 0x43). The one thing the bit does
+// (DLL 1.3.0.7 0x100d763d, the same test in 1.2.2.6 and 1.2.2.7): tomb4's own
+// font draws an accented letter WITHOUT its mark - the letter, and nothing over
+// it. A level font never composes a mark, so nothing changes there; measuring
+// does not read the bit.
+//
+// The DLL keeps the byte in one global (0x1054d37a) that a caller sets around
+// its PrintString. Here the scales are arguments, so this bit travels the same
+// way the DLL's does: the caller holds a scope around its print.
+#define NG_TEXT_SIZE_NO_BORDERS 0x40
+extern bool print_no_accent_marks;
+struct PrintNoAccentMarksScope {
+	bool saved;
+	explicit PrintNoAccentMarksScope(bool on) : saved(print_no_accent_marks) { print_no_accent_marks = saved || on; }
+	~PrintNoAccentMarksScope() { print_no_accent_marks = saved; }
+};
 
 extern int32_t stash_font_height;
 extern int32_t smol_font_height;
 extern int32_t savegame_font_height;
 extern int32_t small_font;
+extern float small_font_factor;
 extern int32_t font_height;
 extern int32_t GnFrameCounter;

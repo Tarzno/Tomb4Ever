@@ -152,6 +152,34 @@ void UpdateLocusts() {
 	closestdist = 0xFFFFFFF;
 	closestnum = -1;
 
+	// T4P_DEBUG_LOCUSTS=1: the swarm once a second. T4P_DEBUG_LOCUSTS_SPAWN=
+	// "<GlobalCounter>:<n>": n locusts leave Lara at that frame (a test swarm
+	// for the savegame chunk - no installed level has a LOCUST_EMITTER).
+	if (const char* spawn = T4P_GETENV("T4P_DEBUG_LOCUSTS_SPAWN")) {
+		int32_t at = 0, n = 0;
+		if (sscanf(spawn, "%d:%d", &at, &n) == 2 && (int32_t)GlobalCounter == at) {
+			for (int32_t i = 0; i < n; i++)
+				TriggerLocust(lara_item);
+		}
+	}
+	if (T4P_GETENV("T4P_DEBUG_LOCUSTS") && !(GlobalCounter % 30)) {
+		int32_t live = 0, first = -1, last = -1;
+		for (int32_t i = 0; i < MAX_LOCUSTS; i++) {
+			if (Locusts[i].On) {
+				live++;
+				if (first < 0) first = i;
+				last = i;
+			}
+		}
+		if (live || T4P_GETENV("T4P_DEBUG_LOCUSTS_SPAWN")) {
+			fprintf(stderr, "LOCUSTS: gc=%d live=%d places %d..%d cursor=%d", (int32_t)GlobalCounter, live, first, last, next_locust);
+			if (first >= 0)
+				fprintf(stderr, " first at %d,%d,%d counter %d", Locusts[first].pos.x_pos, Locusts[first].pos.y_pos, Locusts[first].pos.z_pos, Locusts[first].Counter);
+			fprintf(stderr, "\n");
+			fflush(stderr);
+		}
+	}
+
 	MOD_LEVEL_OBJECT_CUSTOMIZATION *mod_object_customization = get_game_mod_level_object_customization_for_slot(gfCurrentLevel, FISH);
 
 	for (int32_t i = 0; i < MAX_LOCUSTS; i++) {
@@ -252,4 +280,108 @@ void UpdateLocusts() {
 		fx = &Locusts[closestnum];
 		SoundEffect(SFX_LOCUSTS_LOOP, &fx->pos, SFX_DEFAULT);
 	}
+}
+// ---------------------------------------------------------------------------
+// Savegame: TRNG's chunk 0x803B, Customize=CUST_SAVE_LOCUST (log 938)
+//
+// Stock tomb4 does not save the locusts; a level whose script says
+// Customize=CUST_SAVE_LOCUST, ENABLED has TRNG write them (writer 0x100687d0,
+// reader 0x100b2fca in 1.3.0.7): a count, then that many 30-byte records
+// copied from the exe's array (0x80F8E0, 64 records of 30 bytes).
+//
+// A record, as the exe has it (packed): +0 x, +4 y, +8 z (i32), +0xc x_rot,
+// +0xe y_rot, +0x10 z_rot, +0x12 room, +0x14 speed, +0x16 Counter,
+// +0x18 LaraTarget (i16), +0x1a XTarget, +0x1b ZTarget (i8), +0x1c On,
+// +0x1d flags (u8).
+//
+// THE COUNT. TRNG's writer takes the count from the exe's word at 0x4BF1C0,
+// which is not a number of locusts but the allocator's cursor (next_locust
+// here: "one past the place last handed out", wrapping at 64 and never reset
+// by a level start). The original therefore saves the records below the
+// cursor and loses every live locust at or above it - all of them when the
+// 64th place was the last one handed out (cursor 0). That is an error of the
+// original, and the port corrects it within TRNG's own format: it writes the
+// LIVE records packed to the front and their number as the count. TRNG's
+// reader copies the records to the start of the array and takes the count as
+// the new cursor, so it gets every locust and a cursor that points at the
+// first free place. A place in the array means nothing to anything else. The
+// count is kept below 64 because the original would use 64 as a cursor
+// outside its array; of 64 live locusts the last is not written.
+//
+// The reader takes a save of the original as the original does: `count`
+// records to the start of the array, the count as the cursor.
+// ---------------------------------------------------------------------------
+static void put16(uint8_t* p, int32_t v) {
+	p[0] = (uint8_t)(v & 0xff);
+	p[1] = (uint8_t)((v >> 8) & 0xff);
+}
+
+static void put32(uint8_t* p, int32_t v) {
+	put16(p, v & 0xffff);
+	put16(p + 2, (v >> 16) & 0xffff);
+}
+
+static int16_t get16(const uint8_t* p) {
+	return (int16_t)(p[0] | (p[1] << 8));
+}
+
+static int32_t get32(const uint8_t* p) {
+	return (int32_t)((uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24));
+}
+
+int32_t LocustsWriteSaveRecords(uint8_t* out, int32_t max_records) {
+	int32_t count = 0;
+
+	if (max_records > MAX_LOCUSTS - 1)
+		max_records = MAX_LOCUSTS - 1;
+
+	for (int32_t i = 0; i < MAX_LOCUSTS && count < max_records; i++) {
+		const LOCUST_STRUCT* fx = &Locusts[i];
+		if (!fx->On)
+			continue;
+		uint8_t* p = out + count * LOCUST_SAVE_RECORD_SIZE;
+		put32(p + 0x00, fx->pos.x_pos);
+		put32(p + 0x04, fx->pos.y_pos);
+		put32(p + 0x08, fx->pos.z_pos);
+		put16(p + 0x0c, fx->pos.x_rot);
+		put16(p + 0x0e, fx->pos.y_rot);
+		put16(p + 0x10, fx->pos.z_rot);
+		put16(p + 0x12, fx->room_number);
+		put16(p + 0x14, fx->speed);
+		put16(p + 0x16, fx->Counter);
+		put16(p + 0x18, fx->LaraTarget);
+		p[0x1a] = (uint8_t)fx->XTarget;
+		p[0x1b] = (uint8_t)fx->ZTarget;
+		p[0x1c] = fx->On;
+		p[0x1d] = fx->flags;
+		count++;
+	}
+	return count;
+}
+
+void LocustsRestoreSaveRecords(const uint8_t* in, int32_t count) {
+	if (count < 0)
+		count = 0;
+	if (count > MAX_LOCUSTS)
+		count = MAX_LOCUSTS;   // the file's number, not ours
+
+	for (int32_t i = 0; i < count; i++) {
+		const uint8_t* p = in + i * LOCUST_SAVE_RECORD_SIZE;
+		LOCUST_STRUCT* fx = &Locusts[i];
+		fx->pos.x_pos = get32(p + 0x00);
+		fx->pos.y_pos = get32(p + 0x04);
+		fx->pos.z_pos = get32(p + 0x08);
+		fx->pos.x_rot = get16(p + 0x0c);
+		fx->pos.y_rot = get16(p + 0x0e);
+		fx->pos.z_rot = get16(p + 0x10);
+		fx->room_number = get16(p + 0x12);
+		fx->speed = get16(p + 0x14);
+		fx->Counter = get16(p + 0x16);
+		fx->LaraTarget = get16(p + 0x18);
+		fx->XTarget = (int8_t)p[0x1a];
+		fx->ZTarget = (int8_t)p[0x1b];
+		fx->On = p[0x1c];
+		fx->flags = p[0x1d];
+	}
+	next_locust = count & 0x3F;
 }

@@ -1,0 +1,22 @@
+{
+    "global_info":{
+        "manifest_compatibility_version":1,
+        "game_name":"Lair of the Monkey King",
+        "authors":"Cowboy",
+        "release_date":"21/04/2024",
+        "game_user_dir_name":"Cowboy-LairOfTheMonkeyKing",
+        "trng_version_major":1,
+        "trng_version_minor":3,
+        "trng_version_maintainence":0,
+        "trng_version_build":7,
+        "trng_version_is_plus":false
+    },
+    "global_level_info":{
+        "font_info":{
+            "narration_classic_font":1
+        },
+        "misc_info":{
+            "enable_ricochet_sound_effect":true
+        }
+    }
+}

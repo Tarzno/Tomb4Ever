@@ -12,6 +12,9 @@
 #include "../specific/input.h"
 
 #include "trng/trng.h"
+#include "objects/vehicles/submarine.h"
+#include "objects/vehicles/minecart.h"
+#include "trng/trng_flep_patches.h"
 
 void lara_as_surfswim(ITEM_INFO* item, COLL_INFO* coll) {
 	if (item->hit_points <= 0) {
@@ -135,7 +138,8 @@ void lara_as_surftread(ITEM_INFO* item, COLL_INFO* coll) {
 	if (input & IN_JUMP) {
 		lara.dive_count++;
 
-		if (lara.dive_count == 10)
+		// FLEP 0x4319DD: the JUMP frames before the dive [10].
+		if (lara.dive_count == NGFlepExePatches()->dive_jump_frames)
 			item->goal_anim_state = AS_SWIM;
 	} else
 		lara.dive_count = 0;
@@ -190,8 +194,11 @@ void LaraSurface(ITEM_INFO* item, COLL_INFO* coll) {
 	coll->slopes_are_walls = 0;
 	coll->slopes_are_pits = 0;
 	coll->lava_is_pit = 0;
-	coll->enable_baddie_push = false;
+	// FLEP "Fix collision when swimming on water surface" (0x431677, log 742).
+	coll->enable_baddie_push = NGFlepExePatches()->surf_baddie_push;
 	coll->enable_spaz = false;
+
+	NGFlepVehicleLook();   // exe 0x43168F, and 0x4316AE below: as in LaraUnderWater (log 1317)
 
 	if (input & IN_LOOK && lara.look)
 		LookLeftRight();
@@ -199,9 +206,14 @@ void LaraSurface(ITEM_INFO* item, COLL_INFO* coll) {
 		ResetLook();
 
 	lara.look = 1;
+
+	if (IsOnSubmarine() && SubmarineControl())
+		return;
+
 	lara_control_routines[item->current_anim_state](item, coll);
 
-	if (item->pos.z_rot >= -DEGREES_TO_ROTATION(2) || item->pos.z_rot <= DEGREES_TO_ROTATION(2))
+	// 0x4316C9; with `||` her lean was gone in one frame (log 1055)
+	if (item->pos.z_rot >= -DEGREES_TO_ROTATION(2) && item->pos.z_rot <= DEGREES_TO_ROTATION(2))
 		item->pos.z_rot = 0;
 	else if (item->pos.z_rot >= 0)
 		item->pos.z_rot -= DEGREES_TO_ROTATION(2);

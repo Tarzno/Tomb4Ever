@@ -1,4 +1,5 @@
 #include "../tomb4/pch.h"
+#include "trng/trng_flep_weapons.h"
 #include "hair.h"
 #include "objects.h"
 #include "draw.h"
@@ -14,12 +15,44 @@
 
 #include "../tomb4/mod_config.h"
 #include "../tomb4/tomb4plus/t4plus_objects.h"
+#include "trng/trng_flep_patches.h"
+#include "trng/trng_flep_triggers.h"
 
 HAIR_STRUCT hairs[2][7];
 static int32_t hair_wind = 0;
 static int32_t hair_dwind_angle = 0;
 static int32_t hair_wind_angle = 0;
 static int32_t first_hair[2];
+
+static bool hair_pigtails = false;   // TRNG's 0x4A6E6C & 1
+static bool hair_none = false;       // HAIR_PAGE_BOY: patches 0xA8 / 0xA9 leave HairControl and DrawHair at once
+
+void SetLaraHairForLevel() {
+	const LARA_HAIR_TYPE type = get_game_mod_level_lara_info(gfCurrentLevel)->hair_type;
+
+	hair_none = type == LARA_HAIR_TYPE_NONE;
+	hair_pigtails = type == LARA_HAIR_TYPE_PIGTAILS ||
+		(type != LARA_HAIR_TYPE_BRAID && (gfLevelFlags & GF_YOUNGLARA));
+
+	if (type != LARA_HAIR_TYPE_DEFAULT)
+		Log(2, "Lara's hair in level %d: %s (the game's own choice)", gfCurrentLevel,
+		    hair_none ? "none" : hair_pigtails ? "two pigtails" : "one braid");
+}
+
+bool LaraHairIsPigtails() {
+	return hair_pigtails;
+}
+
+void ControlLaraHair(int16_t* cutscene_frame) {
+	if (hair_none || NGFlepHairHidden())   // FlexiblePatcher's flipeffect 16 (log 1311)
+		return;
+
+	if (hair_pigtails) {
+		HairControl(false, LARA_HAIR_UPDATE_TYPE_PIGTAILS_LEFT, cutscene_frame);
+		HairControl(false, LARA_HAIR_UPDATE_TYPE_PIGTAILS_RIGHT, cutscene_frame);
+	} else
+		HairControl(false, LARA_HAIR_UPDATE_TYPE_BRAID, cutscene_frame);
+}
 
 void InitialiseHair() {
 	OBJECT_INFO* obj;
@@ -35,10 +68,12 @@ void InitialiseHair() {
 		hptr->pos.x_rot = -0x4000;
 		first_hair[i] = 1;
 
+		// x, y, z of each link in that order, as the exe (0x41FC57); x and z were swapped. HairControl's
+		// first call puts every node anew, so nothing drawn showed it (log 1059).
 		for (int32_t j = 1; j < 7; j++, bone += 4) {
-			hptr->pos.x_pos = bone[3];
+			hptr->pos.x_pos = bone[1];
 			hptr->pos.y_pos = bone[2];
-			hptr->pos.z_pos = bone[1];
+			hptr->pos.z_pos = bone[3];
 			hptr->pos.x_rot = -0x4000;
 			hptr->pos.y_rot = 0;
 			hptr->pos.z_rot = 0;
@@ -64,6 +99,11 @@ void HairControl(bool in_cutscene, LaraHairUpdateType lara_hair_update_type, int
 	int32_t frac, rate, water, height, size, dist, x, y, z, dx, dy, dz;
 	int16_t room_num, spaz;
 
+	// The balls the hair is pushed out of are UPSTREAM's here (GENERAL_FIXES): the exe
+	// (0x41FCA0) has five - hips, torso, head, the two upper arms at one and a half times
+	// their radius, none of them moved - and no sixth between head and torso. Found in
+	// log 1041; T4P_DEBUG_STOCK_HAIR_SPHERES=1 shows the exe's.
+	static const bool stock = T4P_GETENV("T4P_DEBUG_STOCK_HAIR_SPHERES") != nullptr;
 	bool pigtail_update = lara_hair_update_type == LARA_HAIR_UPDATE_TYPE_PIGTAILS_LEFT || lara_hair_update_type == LARA_HAIR_UPDATE_TYPE_PIGTAILS_RIGHT;
 
 	obj = &objects[T4PlusGetLaraSlotID()];
@@ -119,12 +159,19 @@ void HairControl(bool in_cutscene, LaraHairUpdateType lara_hair_update_type, int
 		phd_PopMatrix_I();
 
 		phd_TranslateRel_I(bone[25], bone[26], bone[27]);
-		gar_RotYXZsuperpack_I(&rot[0], &rot[1], 6);
+		// The TRLE exe's hair has no interpolated branch for the HK patch to
+		// hook (its one site is 0x41FE5F, below); the same substitution here
+		// keeps the hair on the torso the body routine drew.
+		if (NGFlepHKTorsoFromWeapon(&rot[0])) {
+			rot[1] = rot[0];
+			gar_RotYXZsuperpack_I(&rot[0], &rot[1], 7);
+		} else
+			gar_RotYXZsuperpack_I(&rot[0], &rot[1], 6);
 		phd_RotYXZ_I(lara.torso_y_rot, lara.torso_x_rot, lara.torso_z_rot);
 
 		phd_PushMatrix_I();
 		objptr = lara.mesh_ptrs[LM_TORSO];
-		phd_TranslateRel_I(*objptr - 9, objptr[1], objptr[2] + 25); //repositioned to avoid floaty hair
+		phd_TranslateRel_I(*objptr - (stock ? 0 : 9), objptr[1], objptr[2] + (stock ? 0 : 25)); //repositioned to avoid floaty hair
 		mInterpolateMatrix();
 		sphere[1].x = (int32_t)mMXPtr[M03];
 		sphere[1].y = (int32_t)mMXPtr[M13];
@@ -146,7 +193,7 @@ void HairControl(bool in_cutscene, LaraHairUpdateType lara_hair_update_type, int
 		sphere[3].x = (int32_t)mMXPtr[M03];
 		sphere[3].y = (int32_t)mMXPtr[M13];
 		sphere[3].z = (int32_t)mMXPtr[M23];
-		sphere[3].r = 4 * objptr[3] / 3;	//limited rad to avoid floating hair when crawling with the new neck sphere
+		sphere[3].r = stock ? 3 * objptr[3] / 2 : 4 * objptr[3] / 3;	//limited rad to avoid floating hair when crawling with the new neck sphere
 		phd_PopMatrix_I();
 
 		phd_PushMatrix_I();
@@ -158,7 +205,7 @@ void HairControl(bool in_cutscene, LaraHairUpdateType lara_hair_update_type, int
 		sphere[4].x = (int32_t)mMXPtr[M03];
 		sphere[4].y = (int32_t)mMXPtr[M13];
 		sphere[4].z = (int32_t)mMXPtr[M23];
-		sphere[4].r = 4 * objptr[3] / 3;	//limited rad to avoid floating hair when crawling with the new neck sphere
+		sphere[4].r = stock ? 3 * objptr[3] / 2 : 4 * objptr[3] / 3;	//limited rad to avoid floating hair when crawling with the new neck sphere
 		phd_PopMatrix_I();
 		phd_TranslateRel_I(bone[53], bone[54], bone[55]);
 		gar_RotYXZsuperpack_I(&rot[0], &rot[1], 2);
@@ -166,7 +213,7 @@ void HairControl(bool in_cutscene, LaraHairUpdateType lara_hair_update_type, int
 
 		phd_PushMatrix_I();
 		objptr = lara.mesh_ptrs[LM_HEAD];
-		phd_TranslateRel_I(*objptr - 2, objptr[1], objptr[2]);//repositioned to avoid floaty hair
+		phd_TranslateRel_I(*objptr - (stock ? 0 : 2), objptr[1], objptr[2]);//repositioned to avoid floaty hair
 		mInterpolateMatrix();
 		sphere[2].x = (int32_t)mMXPtr[M03];
 		sphere[2].y = (int32_t)mMXPtr[M13];
@@ -220,12 +267,12 @@ void HairControl(bool in_cutscene, LaraHairUpdateType lara_hair_update_type, int
 		phd_PopMatrix();
 
 		phd_TranslateRel(bone[25], bone[26], bone[27]);
-		gar_RotYXZsuperpack(&rot[0], 6);
+		gar_RotYXZsuperpack(&rot[0], NGFlepHKTorsoFromWeapon(&rot[0]) ? 7 : 6);   // FLEP's HK (0x41FE5F)
 		phd_RotYXZ(lara.torso_y_rot, lara.torso_x_rot, lara.torso_z_rot);
 
 		phd_PushMatrix();
 		objptr = lara.mesh_ptrs[LM_TORSO];
-		phd_TranslateRel(*objptr - 9, objptr[1], objptr[2] + 25);//repositioned to avoid floaty hair
+		phd_TranslateRel(*objptr - (stock ? 0 : 9), objptr[1], objptr[2] + (stock ? 0 : 25));//repositioned to avoid floaty hair
 		sphere[1].x = (int32_t)mMXPtr[M03];
 		sphere[1].y = (int32_t)mMXPtr[M13];
 		sphere[1].z = (int32_t)mMXPtr[M23];
@@ -244,7 +291,7 @@ void HairControl(bool in_cutscene, LaraHairUpdateType lara_hair_update_type, int
 		sphere[3].x = (int32_t)mMXPtr[M03];
 		sphere[3].y = (int32_t)mMXPtr[M13];
 		sphere[3].z = (int32_t)mMXPtr[M23];
-		sphere[3].r = 4 * objptr[3] / 3;	//limited rad to avoid floating hair when crawling with the new neck sphere
+		sphere[3].r = stock ? 3 * objptr[3] / 2 : 4 * objptr[3] / 3;	//limited rad to avoid floating hair when crawling with the new neck sphere
 		phd_PopMatrix();
 
 		phd_PushMatrix();
@@ -255,7 +302,7 @@ void HairControl(bool in_cutscene, LaraHairUpdateType lara_hair_update_type, int
 		sphere[4].x = (int32_t)mMXPtr[M03];
 		sphere[4].y = (int32_t)mMXPtr[M13];
 		sphere[4].z = (int32_t)mMXPtr[M23];
-		sphere[4].r = 4 * objptr[3] / 3;	//limited rad to avoid floating hair when crawling with the new neck sphere
+		sphere[4].r = stock ? 3 * objptr[3] / 2 : 4 * objptr[3] / 3;	//limited rad to avoid floating hair when crawling with the new neck sphere
 		phd_PopMatrix();
 		phd_TranslateRel(bone[53], bone[54], bone[55]);
 		gar_RotYXZsuperpack(&rot[0], 2);
@@ -263,7 +310,7 @@ void HairControl(bool in_cutscene, LaraHairUpdateType lara_hair_update_type, int
 
 		phd_PushMatrix();
 		objptr = lara.mesh_ptrs[LM_HEAD];
-		phd_TranslateRel(*objptr - 2, objptr[1], objptr[2]);//repositioned to avoid floaty hair
+		phd_TranslateRel(*objptr - (stock ? 0 : 2), objptr[1], objptr[2]);//repositioned to avoid floaty hair
 		sphere[2].x = (int32_t)mMXPtr[M03];
 		sphere[2].y = (int32_t)mMXPtr[M13];
 		sphere[2].z = (int32_t)mMXPtr[M23];
@@ -384,23 +431,61 @@ void HairControl(bool in_cutscene, LaraHairUpdateType lara_hair_update_type, int
 				hair->pos.z_pos += SmokeWindZ;
 			}
 
-			if (water == NO_HEIGHT || hair->pos.y_pos < water) {
-				hair->pos.y_pos += mod_lara_info->hair_gravity;
+			// The exe decides what a hair node does from LARA's water status
+			// (0x42043C, switch table 0x420680), and three FLEP patches change
+			// that; upstream had all three for every game (log 739):
+			//  - "Accurate hair mesh collision": per node - gravity while the
+			//    node is above the water, the floor test always;
+			//  - "Fix hair while wading": LW_WADE takes the above-water case;
+			//  - "Hair collision with floor": a node at most a click under the
+			//    floor is put on it.
+			const NG_FLEP_EXE_PATCHES* flep_hair = NGFlepExePatches();
+			bool hair_gravity_case, hair_floor_test;
 
-				if (water != NO_HEIGHT && hair->pos.y_pos > water)
-					hair->pos.y_pos = water;
+			if (flep_hair->hair_per_node_water) {
+				hair_gravity_case = water == NO_HEIGHT || hair->pos.y_pos < water;
+				hair_floor_test = true;
+			} else {
+				const bool above = lara.water_status == LW_ABOVE_WATER ||
+					(lara.water_status == LW_WADE && flep_hair->hair_wade_as_above_water);
+
+				hair_gravity_case = above;
+				hair_floor_test = above;
+
+				if (!above && lara.water_status != LW_FLYCHEAT) {
+					// 0x420479: below the surface the node may not rise above
+					// it, nor sink under the floor. (While wading - without the
+					// patch - that pulls hair that is in the AIR down to the water.)
+					if (hair->pos.y_pos < water)
+						hair->pos.y_pos = water;
+					else if (hair->pos.y_pos > height)
+						hair->pos.y_pos = height;
+				}
 			}
 
-			if (hair->pos.y_pos > height) {
+			if (hair_gravity_case) {
+				hair->pos.y_pos += mod_lara_info->hair_gravity;
+
+				if (water != NO_HEIGHT && hair->pos.y_pos > water) {
+					hair->pos.y_pos = water;
+
+					// 0x420462: the exe's above-water case ends here; only the
+					// per-node patch goes on to the floor test.
+					if (!flep_hair->hair_per_node_water)
+						hair_floor_test = false;
+				}
+			}
+
+			if (hair_floor_test && hair->pos.y_pos > height) {
 				hair->pos.x_pos = pos.x;
 
-				if (hair->pos.y_pos - height <= CLICK_SIZE)	//snap to floor if it goes below, no more than 1 click to avoid hairection when going through corners
+				if (flep_hair->hair_floor_snap && hair->pos.y_pos - height <= CLICK_SIZE)
 					hair->pos.y_pos = height;
 
 				hair->pos.z_pos = pos.z;
 			}
 
-			for (int32_t j = 0; j < 6; j++) {	//6 instead of 5 for new sphere
+			for (int32_t j = 0; j < (stock ? 5 : 6); j++) {	//6 instead of 5 for new sphere
 				x = hair->pos.x_pos - sphere[j].x;
 				y = hair->pos.y_pos - sphere[j].y;
 				z = hair->pos.z_pos - sphere[j].z;
@@ -474,28 +559,7 @@ void DrawHair() {
 	int16_t** meshpp;
 	int32_t ii;
 
-	size_t hair_count = 0;
-	switch (get_game_mod_level_lara_info(gfCurrentLevel)->hair_type) {
-		case LARA_HAIR_TYPE_DEFAULT: {
-			if (!(gfLevelFlags & GF_YOUNGLARA))
-				hair_count = 1;
-			else
-				hair_count = 2;
-			break;
-		}
-		case LARA_HAIR_TYPE_BRAID: {
-			hair_count = 1;
-			break;
-		}
-		case LARA_HAIR_TYPE_PIGTAILS: {
-			hair_count = 2;
-			break;
-		}
-		case LARA_HAIR_TYPE_NONE: {
-			hair_count = 0;
-			break;
-		}
-	}
+	const int32_t hair_count = hair_none || NGFlepHairHidden() ? 0 : hair_pigtails ? 2 : 1;
 
 	for (int32_t i = 0; i < hair_count; i++) {
 		ii = i * 6;
@@ -505,6 +569,10 @@ void DrawHair() {
 		hair = &hairs[i][1];
 
 		for (int32_t j = 1; j < 6; j += 2, meshpp += 4, hair += 2) {
+			// FLEP's vertex shader subject (log 898): HAIR (the patch's 30), the
+			// mesh drawn - 1, 3, 5 here (0x42077A / 0x420788), 0, 2, 4 below
+			// (0x420818 / 0x420831).
+			NGFlepVSSubject(30, j);
 			phd_PushMatrix();
 			phd_TranslateAbs(hair->pos.x_pos, hair->pos.y_pos, hair->pos.z_pos);
 			phd_RotY(hair->pos.y_rot);
@@ -524,6 +592,7 @@ void DrawHair() {
 		meshpp = &meshes[objects[T4PlusGetLaraHairSlotID()].mesh_index];
 
 		for (int32_t j = 0; j < 6; j += 2, meshpp += 4) {
+			NGFlepVSSubject(30, j);
 			SkinVerticesToScratch(28 + ii + j);
 			GetCorrectStashPoints(i, j, 29 + ii + j);
 			SkinVerticesToScratch(29 + ii + j);

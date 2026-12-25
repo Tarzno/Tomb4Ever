@@ -8,8 +8,8 @@ int32_t GameMain(void* ptr);
 uint16_t GetRandom(WATERTAB* wt, int32_t lp);
 void init_water_table();
 bool GameInitialise();
-int32_t S_SaveGame(int32_t slot_num);
-int32_t S_LoadGame(int32_t slot_num);
+int32_t S_SaveGame(int32_t slot_num, const char* file_name = NULL);
+int32_t S_LoadGame(int32_t slot_num, const char* file_name = NULL);
 
 #define WATER_TABLE_COUNT 22
 #define WATER_TABLE_SIZE 64

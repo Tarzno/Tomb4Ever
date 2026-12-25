@@ -15,6 +15,12 @@
 #include "lara.h"
 #include "../specific/file.h"
 #include "../tomb4/tomb4plus/t4plus_environment.h"
+#include "../tomb4/mod_config.h"   // Enemy= NEF_EXPLODE / NEF_EXPLODE_AFTER
+#include "sound.h"
+#include "gameflow.h"
+#include "trng/trng_tokyosu.h"
+#include "trng/trng_flep_patches.h"
+#include "trng/trng_script_parser.h"   // ng_script_is_trng
 
 BOX_INFO* boxes;
 uint16_t* overlap;
@@ -27,6 +33,26 @@ void CreatureDie(int16_t item_number, bool explode) {
 	int16_t pickup_number, room_number;
 
 	item = &items[item_number];
+
+	// T4P_DEBUG_CREATURE_DIE - every explode/remove of a creature, with the
+	// RETURN ADDRESS of the caller. Kept because it is the only cheap way to
+	// answer "what killed this item?", which log 457 needed and could not get
+	// any other way: the statue that Kitten4 shatters is destroyed by a
+	// floordata NG action, and no amount of grepping call sites found it.
+	// Symbolicate with the printed `self=` value: slide = self - (nm address of
+	// CreatureDie), then `atos -o <binary> -l 0x100000000 <caller - slide>`.
+	if (T4P_GETENV("T4P_DEBUG_CREATURE_DIE")) {
+		fprintf(stderr, "CREATUREDIE: gc=%u item=%d slot=%d explode=%d caller=%p self=%p\n",
+		        (uint32_t)GlobalCounter, (int32_t)item_number, (int32_t)item->object_number,
+		        (int32_t)explode, __builtin_return_address(0), (void*)&CreatureDie);
+		fflush(stderr);
+	}
+
+	// AoD Redux (0x44086C stub, log 785): nothing happens to an item that is
+	// already at -16384 - no second burst, no second set of pickups.
+	if (NGFlepExePatches()->creature_die_once && item->hit_points == INFINITE_HEALTH)
+		return;
+
 	item->hit_points = INFINITE_HEALTH;
 	item->collidable = 0;
 
@@ -41,7 +67,12 @@ void CreatureDie(int16_t item_number, bool explode) {
 		RemoveActiveItem(item_number);
 
 	DisableBaddieAI(item_number);
-	item->flags |= IFL_INVISIBLE | IFL_CLEARBODY;
+	// FLEP "Keep dead enemies" (0x44088D / 0x4408CB, log 792): the clear-body
+	// flag only for a death with explosion, so the save keeps every other body.
+	if (NGFlepExePatches()->creature_die_no_clearbody)
+		item->flags |= explode ? (IFL_INVISIBLE | IFL_CLEARBODY) : IFL_INVISIBLE;
+	else
+		item->flags |= IFL_INVISIBLE | IFL_CLEARBODY;
 
 	//inlined DropBaddyPickups..
 
@@ -112,8 +143,19 @@ void CreatureAIInfo(ITEM_INFO* item, AI_INFO* info) {
 	obj = &objects[item->object_number];
 
 	if (item->poisoned) {
-		if (!obj->undead && !(wibble & 0x3F) && item->hit_points > 1) {
-			item->hit_points--;
+		if (!obj->undead && !(wibble & 0x3F)) {
+			if (ng_script_is_trng) {
+				// TRNG (patch 0x79 at 0x43F419, 1.3.0.7 0x100d5f8b): the poison bolt's CUST_AMMO
+				// explosion damage (default 1) down to 0 - poison kills; the exe stops at 1 (log 1060).
+				if (item->hit_points > 0) {
+					item->hit_points -= get_game_mod_level_weapon_info(gfCurrentLevel)->crossbow_2_ammo_info.explosion_damage;
+
+					if (item->hit_points < 0)
+						item->hit_points = 0;
+				}
+			} else if (item->hit_points > 1) {
+				item->hit_points -= NGFlepExePatches()->creature_poison_damage;   // 1; AoD Redux 5, so poison can kill (0x43F423, log 785)
+			}
 		}
 	}
 
@@ -182,6 +224,10 @@ void CreatureAIInfo(ITEM_INFO* item, AI_INFO* info) {
 	else
 		info->x_angle = (int16_t)phd_atan(z + (x >> 1), y);
 
+	// FLEP "Fix vertical rotation toward AI objects" (0x43F6D2, log 743).
+	if (NGFlepExePatches()->ai_object_no_x_angle && enemy && enemy->object_number >= 398 && enemy->object_number <= 405)
+		info->x_angle = 0;
+
 	if (info->angle > -FRONT_ARC && info->angle < FRONT_ARC) {
 		info->ahead = true;
 	} else {
@@ -217,7 +263,12 @@ int32_t SearchLOT(LOT_INFO* LOT, int32_t expansion) {
 		index = box->overlap_index & OVERLAP_INDEX;
 		done = 0;
 
-		do {
+		// A box with no neighbours names overlap 2047 (the old level builder) or
+		// 16383 (Tomb Editor), and the exe reads its list there whatever the table
+		// holds: past the end of the table that makes a neighbour of any number,
+		// whose node is then written (log 1048). Past the end there is no neighbour;
+		// inside the table (2047 in a long one) it stays the list it is.
+		while (!done && index < num_overlaps) {
 			box_number = overlap[index++];
 			overlap_flags = box_number & ~BOX_NUMBER;
 
@@ -225,6 +276,10 @@ int32_t SearchLOT(LOT_INFO* LOT, int32_t expansion) {
 				done = 1;
 
 			box_number &= BOX_NUMBER;
+
+			if (box_number >= num_boxes) {
+				continue;
+			}
 
 			if (LOT->fly == NO_FLYING && search_zone != zone[box_number]) {	//zone isn't in search area + can't fly
 				continue;
@@ -269,8 +324,7 @@ int32_t SearchLOT(LOT_INFO* LOT, int32_t expansion) {
 				LOT->node[LOT->tail].next_expansion = (int16_t)box_number;
 				LOT->tail = (int16_t)box_number;
 			}
-
-		} while (!done);
+		}
 
 		LOT->head = node->next_expansion;
 		node->next_expansion = NO_BOX;
@@ -667,8 +721,13 @@ void CreatureMood(ITEM_INFO* item, AI_INFO* info, bool violent) {
 	if (LOT->node[item->box_number].exit_box != NO_BOX) {
 		index = boxes[item->box_number].overlap_index & OVERLAP_INDEX;
 
-		do box_no = overlap[index++];
-		while (box_no != NO_BOX && !(box_no & BOX_END_BIT) && (box_no & BOX_NUMBER) != LOT->node[item->box_number].exit_box);
+		// (never past the table's end: SearchLOT above, log 1048)
+		box_no = NO_BOX;
+		while (index < num_overlaps) {
+			box_no = overlap[index++];
+			if (box_no == NO_BOX || (box_no & BOX_END_BIT) || (box_no & BOX_NUMBER) == LOT->node[item->box_number].exit_box)
+				break;
+		}
 
 		if ((box_no & BOX_NUMBER) == LOT->node[item->box_number].exit_box) {
 			if (box_no & JUMP_BIT) {
@@ -755,7 +814,8 @@ void GetCreatureMood(ITEM_INFO* item, AI_INFO* info, bool violent) {
 
 				case ATTACK_MOOD:
 
-					if (item->hit_status && GetRandomControl() < (BLOCK_SIZE * 2) || info->zone_number != info->enemy_zone)
+					// 0x43FD05: the zones count here only when it has just been hit (log 1054).
+					if (item->hit_status && (GetRandomControl() < (BLOCK_SIZE * 2) || info->zone_number != info->enemy_zone))
 						creature->mood = STALK_MOOD;
 					else if (info->zone_number != info->enemy_zone && info->distance > 6144)
 						creature->mood = BORED_MOOD;
@@ -863,6 +923,193 @@ int32_t CreatureAnimation(int16_t item_number, int16_t angle, int16_t tilt) {
 	height = boxes[item->box_number].height;
 	zone = ground_zone[LOT->zone][flip_status];
 	AnimateItem(item);
+
+	// T4P_DEBUG_CREATURE="<slot>[:<interval>]" - why is this creature not
+	// fighting? Every creature in the game runs through here, so one hook
+	// answers it for any slot. Prints the things that actually decide whether a
+	// creature engages: its mood (BORED/ATTACK/ESCAPE/STALK), whether its enemy
+	// is Lara at all, its zone against Lara's (creatures only attack across the
+	// SAME zone), its box, and the state machine it is in.
+	//
+	// `dy` (Lara's y minus the creature's) is there for SETHA specifically:
+	// SethControl only attacks when Lara is NOT more than a block above him -
+	// when she is, it sets ai_bits = AMBUSH and heads for an AI_AMBUSH object
+	// instead. Movement At The Monastery places no AI_AMBUSH anywhere near its
+	// boss, so in that branch he searches for a target that does not exist and
+	// never engages. A NEGATIVE dy means Lara is higher.
+	//
+	// The zone comparison is the usual answer for "hovers and ignores her":
+	// GetCreatureMood only escalates to ATTACK_MOOD when zone_number ==
+	// enemy_zone, so a creature dropped somewhere its pathfinding cannot reach
+	// Lara from stays bored however close she is.
+	if (const char* dbg_creature = T4P_GETENV("T4P_DEBUG_CREATURE")) {
+		int32_t want_slot = -1, interval = 30;
+		if (sscanf(dbg_creature, "%d:%d", &want_slot, &interval) < 1) {
+			want_slot = -1;
+		}
+		if (want_slot >= 0 && item->object_number == want_slot && interval > 0 &&
+		        ((uint32_t)GlobalCounter % (uint32_t)interval) == 0) {
+			int32_t dx = lara_item->pos.x_pos - item->pos.x_pos;
+			int32_t dz = lara_item->pos.z_pos - item->pos.z_pos;
+			int32_t dist = (int32_t)phd_sqrt(SQUARE(dx) + SQUARE(dz));
+			static const char* mood_names[] = { "BORED", "ATTACK", "ESCAPE", "STALK" };
+			int32_t rel_anim = item->anim_number - objects[item->object_number].anim_index;
+			int16_t lara_zone = ground_zone[LOT->zone][flip_status][lara_item->box_number];
+			int16_t own_zone = zone[item->box_number];
+
+			fprintf(stderr, "CREATURE: gc=%u item=%d slot=%d hp=%d status=%d active=%d anim=%d(rel %d) frame=%d[%d..%d] pos=(%d,%d,%d) floor=%d state=%d goal=%d req=%d "
+			        "mood=%s enemy=%s(idx %d slot %d) ai_bits=%#x box=%d zone=%d lara_zone=%d lara_box=%d lara_room=%d flip_status=%d dist=%d dy=%d alerted=%d reached_goal=%d\n",
+			        (uint32_t)GlobalCounter, (int32_t)item_number, (int32_t)item->object_number,
+			        (int32_t)item->hit_points, (int32_t)item->status, (int32_t)item->active,
+			        (int32_t)item->anim_number, rel_anim,
+			        (int32_t)item->frame_number,
+			        (int32_t)anims[item->anim_number].frame_base,
+			        (int32_t)anims[item->anim_number].frame_end,
+			        item->pos.x_pos, item->pos.y_pos, item->pos.z_pos, item->floor,
+			        (int32_t)item->current_anim_state,
+			        (int32_t)item->goal_anim_state, (int32_t)item->required_anim_state,
+			        (creature->mood < 4) ? mood_names[creature->mood] : "?",
+			        (creature->enemy == lara_item) ? "LARA" : (creature->enemy ? "other" : "none"),
+			        creature->enemy ? (int32_t)(creature->enemy - items) : -1,
+			        creature->enemy ? (int32_t)creature->enemy->object_number : -1,
+			        (uint32_t)item->ai_bits, (int32_t)item->box_number,
+			        (int32_t)own_zone, (int32_t)lara_zone, (int32_t)lara_item->box_number,
+			        (int32_t)lara_item->room_number, (int32_t)flip_status, dist,
+			        (int32_t)(lara_item->pos.y_pos - item->pos.y_pos),
+			        (int32_t)creature->alerted, (int32_t)creature->reached_goal);
+			fflush(stderr);
+		}
+	}
+
+	// How long this item has been dead, in frames. TOSSPAD is unused elsewhere
+	// in this engine (verified: no other read or write of it anywhere), so it is
+	// repurposed as a per-item counter. NEF_EXPLODE_AFTER below is its only
+	// reader; it is deliberately NOT saved, so a corpse restored from a savegame
+	// starts at 0 and cannot be re-exploded.
+	//
+	// **This used to force ITEM_DEACTIVATED after 300 frames.** That was a
+	// safety net for HARPY corpses that never faded, and it was treating a
+	// symptom: the real fault was a decompilation error in `harpy.cpp` that
+	// stopped the death animation ever reaching its ACMD_KILL command (see the
+	// comment there). The original engine has no such net and needs none -
+	// corpse removal is driven ENTIRELY by a death animation reaching ACMD_KILL,
+	// so a creature that never plays one simply never fades, and an immortal NPC
+	// is excluded by construction rather than by a test.
+	//
+	// The net could not be made safe, either. `INFINITE_HEALTH` is -16384, so
+	// `hit_points <= 0` is true for every escort in the game from the moment it
+	// spawns; the sentinel had to be excluded on both the item and its object,
+	// and any NPC a custom level makes immortal by some other route was still
+	// deactivated ten seconds after activation and frozen for good. That is what
+	// the "Yeshe never fetches the torch" reports were.
+	if (item->hit_points <= 0 && item->hit_points != INFINITE_HEALTH &&
+	        objects[item->object_number].hit_points != INFINITE_HEALTH) {
+		// Saturating (2026-11-13, log 708). The field is an int16: a corpse that
+		// stays ITEM_ACTIVE - MatM's SETHA, parked on a self-looping dead pose
+		// by design - wrapped after 18 minutes, read "not dead yet" for another
+		// 18, and then passed through 1 again, which restarted its scripted
+		// death animation and with it whatever the level hangs off that.
+		if (item->status == ITEM_ACTIVE && item->TOSSPAD < 0x7fff)
+			item->TOSSPAD++;
+	} else {
+		item->TOSSPAD = 0;
+	}
+
+	// TRNG Enemy= NEF_EXPLODE / NEF_EXPLODE_AFTER: "when the creature is killed
+	// it explodes" / "...only after the death animation is complete". Both do
+	// the same thing in TRNG - CreatureDie(item, TRUE) plus sounds 105 and 106
+	// (Tomb_NextGeneration.dll 0x100bfc9c and 0x100bf869; the two trampolines
+	// they call resolve to tomb4.exe 0x440840 = CreatureDie and 0x45e440 =
+	// SoundEffect) - and differ only in WHEN.
+	//
+	// "Death animation complete" is this engine's own ITEM_DEACTIVATED, which a
+	// death animation's ACMD_KILL sets. But a slot can have no death animation
+	// at all: SETHA's control clamps hit_points to 0 and does nothing else -
+	// no state change, no animation - because in vanilla TR4 Seth is immortal
+	// and the branch is dead code. A level that makes him mortal
+	// (NEF_SET_AS_MORTAL, which Movement At The Monastery does) therefore leaves
+	// a body standing where he died, inactive and walk-through, forever. The
+	// grace period below is what disposes of those: without it the flag would
+	// only ever fire via the 300-frame corpse net above, ten seconds later.
+	if (item->hit_points <= 0 && item->hit_points != INFINITE_HEALTH &&
+	        objects[item->object_number].hit_points != INFINITE_HEALTH) {
+		MOD_LEVEL_OBJECT_CUSTOMIZATION *cust =
+		        &get_game_mod_level_objects_info(gfCurrentLevel)->object_customization[item->object_number];
+
+		// TRNG Customize=CUST_ADD_DEATH_ANIMATION, Slot, AnimNumber — "adds a
+		// dying animation for a DEMIGOD or other immortal creature". Started on
+		// the first dead frame (TOSSPAD has just become 1) and then simply left
+		// to play: AnimateItem carries it into whatever the animation flows to,
+		// and a level watches THAT.
+		//
+		// Movement At The Monastery is the whole reason this matters. It gives
+		// SETHA animation 29 (a real 83-frame death) which flows into animation
+		// 31, a single-frame self-looping dead pose - and its boss-death trigger
+		// is a GlobalTrigger whose condition is "creature's current animation is
+		// 31". With no death animation the boss never left the pose he died in,
+		// so that condition could never become true and the scene it guards
+		// never played.
+		int16_t scripted_death_anim = -1;
+		if (cust->death_animation >= 0 && objects[item->object_number].loaded) {
+			scripted_death_anim = objects[item->object_number].anim_index + cust->death_animation;
+
+			if (item->TOSSPAD == 1) {
+				item->anim_number = scripted_death_anim;
+				item->frame_number = anims[scripted_death_anim].frame_base;
+				item->current_anim_state = anims[scripted_death_anim].current_anim_state;
+				item->goal_anim_state = item->current_anim_state;
+				item->required_anim_state = 0;
+
+				if (T4P_GETENV("T4P_DEBUG_ENEMY")) {
+					fprintf(stderr, "ENEMY: death animation item=%d slot=%d -> anim %d (slot-relative %d), frames %d..%d\n",
+					        (int32_t)item_number, (int32_t)item->object_number, (int32_t)scripted_death_anim,
+					        (int32_t)cust->death_animation, (int32_t)anims[scripted_death_anim].frame_base,
+					        (int32_t)anims[scripted_death_anim].frame_end);
+					fflush(stderr);
+				}
+			}
+		}
+
+		// TOSSPAD > 0 is the guard that makes this a DEATH EVENT rather than a
+		// standing condition. The counter above only advances while the item is
+		// dead AND still ITEM_ACTIVE - i.e. while this session is watching it
+		// die - and it is not written to savegames, so it reads 0 for every
+		// corpse restored from one. Without that test, loading a save exploded
+		// every already-dead enemy of a flagged slot on the first frame, and
+		// the cleared bodies among them have no animation data left to explode:
+		// "Fatal Error: GetBoundsAccurate: item animation data is invalid".
+		if ((cust->explode_immediately || cust->explode_after_death_animation) &&
+		        item->TOSSPAD > 0 && objects[item->object_number].loaded) {
+			#define NG_EXPLODE_AFTER_GRACE_FRAMES 30
+			bool death_animation_done;
+			if (scripted_death_anim >= 0) {
+				// There IS a death animation, so wait for it properly: it is
+				// done when AnimateItem has carried the item out of it.
+				death_animation_done = (item->TOSSPAD > 1 && item->anim_number != scripted_death_anim);
+			} else {
+				// No death animation to wait for. ITEM_DEACTIVATED is the
+				// engine's own "a death animation reached its ACMD_KILL"; the
+				// grace period covers slots that have neither, which would
+				// otherwise only be disposed of by the 300-frame corpse net.
+				death_animation_done = (item->status == ITEM_DEACTIVATED) ||
+				                       (item->TOSSPAD >= NG_EXPLODE_AFTER_GRACE_FRAMES);
+			}
+
+			if (cust->explode_immediately || death_animation_done) {
+				if (T4P_GETENV("T4P_DEBUG_ENEMY")) {
+					fprintf(stderr, "ENEMY: NEF explode item=%d slot=%d hp=%d status=%d tosspad=%d after_death=%d anim=%d frame=%d\n",
+					        (int32_t)item_number, (int32_t)item->object_number, (int32_t)item->hit_points,
+					        (int32_t)item->status, (int32_t)item->TOSSPAD, (int32_t)item->after_death,
+					        (int32_t)item->anim_number, (int32_t)item->frame_number);
+					fflush(stderr);
+				}
+				CreatureDie(item_number, true);
+				SoundEffect(SFX_EXPLOSION1, nullptr, SFX_DEFAULT);
+				SoundEffect(SFX_EXPLOSION2, nullptr, SFX_DEFAULT);
+				return 0;
+			}
+		}
+	}
 
 	if (item->status == ITEM_DEACTIVATED) {
 		CreatureDie(item_number, 0);
@@ -1185,6 +1432,8 @@ void CreatureTilt(ITEM_INFO* item, int16_t angle) {
 		item->pos.z_rot -= DEGREES_TO_ROTATION(3);
 	else if (angle > DEGREES_TO_ROTATION(3))
 		item->pos.z_rot += DEGREES_TO_ROTATION(3);
+	else
+		item->pos.z_rot += angle;   // the rest (0x4416D3..0x4416DE): without it a creature kept a lean of up to 3 degrees (log 1054)
 }
 
 void CreatureJoint(ITEM_INFO* item, int16_t joint, int16_t required) {
@@ -1245,7 +1494,7 @@ void CreatureFloat(int16_t item_number) {
 		item->pos.y_pos = water_level;
 		DisableBaddieAI(item_number);
 		RemoveActiveItem(item_number);
-		item->after_death = 1;
+		item->after_death = NGCorpseFadeStartValue();
 	}
 }
 
@@ -1302,16 +1551,20 @@ int32_t CreatureVault(int16_t item_number, int16_t angle, int32_t vault, int32_t
 	y = item->pos.y_pos;
 	z = item->pos.z_pos >> WALL_SHIFT;
 	room_number = item->room_number;
+	// Plugin_ObjectHelper's vault hook (Cleopatra's Tomb's build, log 861): -1
+	// for every item it does not serve - the stock routine, unchanged.
+	const int32_t oh_vault = NGTokyoSUVaultService(item);
 	CreatureAnimation(item_number, angle, 0);
 
 	if (item->floor > y + (BLOCK_SIZE + HALF_CLICK_SIZE)) {
 		vault = 0;
 	} else if (item->floor > y + ((CLICK_SIZE * 3) + HALF_CLICK_SIZE)) {
 		vault = -4;
-	} else if (item->floor > y + (HALF_BLOCK_SIZE + HALF_CLICK_SIZE) && item->object_number == VON_CROY) {
-		vault = -3;
-	} else if (item->floor > y + ((CLICK_SIZE) + HALF_CLICK_SIZE) && item->object_number == VON_CROY) {
-		vault = -2;
+	} else if (item->floor > y + (HALF_BLOCK_SIZE + HALF_CLICK_SIZE) && (item->object_number == VON_CROY || oh_vault >= 0)) {
+		vault = -3; // ObjectHelper NOPs the VON_CROY test (0x441A32); for an item it does not serve
+		            // its hook ends -3 / -2 with 0, which is what the stock path below ends with
+	} else if (item->floor > y + ((CLICK_SIZE) + HALF_CLICK_SIZE) && (item->object_number == VON_CROY || oh_vault >= 0)) {
+		vault = -2; // and 0x441A4C
 	} else {
 		if (item->pos.y_pos > y - ((CLICK_SIZE * 1) + HALF_CLICK_SIZE)) {
 			return 0;
@@ -1325,6 +1578,11 @@ int32_t CreatureVault(int16_t item_number, int16_t angle, int32_t vault, int32_t
 			vault = 4;
 		}
 	}
+
+	// LOC_441AA7, where ObjectHelper's hook sits: a served slot without the
+	// service, or a "no" from TokyoSU, ends here with 0 - before the snap.
+	if (oh_vault == 0 || (oh_vault == 1 && !NGTokyoSUVaultAnswer(item, vault)))
+		return 0;
 
 	x_floor = item->pos.x_pos >> WALL_SHIFT;
 	z_floor = item->pos.z_pos >> WALL_SHIFT;
@@ -1388,6 +1646,11 @@ void CreatureKill(ITEM_INFO* item, int16_t kill_anim, int16_t kill_state, int16_
 	lara.hit_direction = -1;
 	lara.air = -1;
 	camera.pos.room_number = lara_item->room_number;
+	// Plugin_ObjectHelper's hook at 0x441CA4: for a slot whose plugin frames
+	// Lara's death itself (Plugin_TokyoSU's boss), the fixed camera is not set up.
+	if (NGTokyoSUKillCameraIsOwn(item)) {
+		return;
+	}
 	ForcedFixedCamera.x = item->pos.x_pos + (((BLOCK_SIZE * 2) * phd_sin(item->pos.y_rot)) >> W2V_SHIFT);
 	ForcedFixedCamera.y = item->pos.y_pos - BLOCK_SIZE;
 	ForcedFixedCamera.z = item->pos.z_pos + (((BLOCK_SIZE * 2) * phd_cos(item->pos.y_rot)) >> W2V_SHIFT);
@@ -1405,7 +1668,9 @@ void AlertAllGuards(int16_t item_number) {
 		creature = &baddie_slots[i];
 
 		if (creature->item_num != NO_ITEM) {
-			if (items[creature->item_num].object_number == item->object_number) {
+			// Only the ones that are awake (0x441D68, log 1054).
+			if (items[creature->item_num].object_number == item->object_number &&
+			        items[creature->item_num].status == ITEM_ACTIVE) {
 				creature->alerted = true;
 			}
 		}
@@ -1540,6 +1805,8 @@ void GetAITarget(CREATURE_INFO* creature) {
 	ai_bits = item->ai_bits;
 
 	if (ai_bits & GUARD) {
+		creature->enemy = lara_item;   // 0x441F35 (log 1054)
+
 		if (creature->alerted) {
 			item->ai_bits &= ~GUARD;
 
@@ -1548,6 +1815,11 @@ void GetAITarget(CREATURE_INFO* creature) {
 			}
 		}
 	} else if (ai_bits & PATROL1) {
+		// Plugin_ObjectHelper's stub at 0x441F66 (mask9 0x040, log 875): for
+		// Cleopatra's human types TokyoSU's one-way patrol replaces the branch.
+		if (NGTokyoSUPatrolService(creature)) {
+			return;
+		}
 		if (creature->alerted || creature->hurt_by_lara) {
 			item->ai_bits &= ~PATROL1;
 

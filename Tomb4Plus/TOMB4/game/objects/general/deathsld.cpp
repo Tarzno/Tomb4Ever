@@ -11,6 +11,7 @@
 #include "../../../specific/input.h"
 #include "../../lara.h"
 #include "../../objects.h"
+#include "../../trng/trng_akyvmix.h"   // NGAkyVMix01UseDisabled (log 1302)
 
 static int16_t DeathSlideBounds[] = {
 	-CLICK_SIZE,
@@ -47,13 +48,13 @@ void DeathSlideCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll) {
 	if (input & IN_ACTION && !l->gravity_status && lara.gun_status == LG_NO_ARMS && l->current_anim_state == AS_STOP) {
 		item = &items[item_number];
 
-		if (item->status == ITEM_INACTIVE) {
+		if (item->status == ITEM_INACTIVE && !NGAkyVMix01UseDisabled(item)) {
 			if (TestLaraPosition(DeathSlideBounds, item, l)) {
 				AlignLaraPosition(&DeathSlidePosition, item, l);
 				lara.gun_status = LG_HANDS_BUSY;
 				l->goal_anim_state = AS_DEATHSLIDE;
 
-				do AnimateLara(l);
+				do AnimateItem(l);	// not AnimateLara (0x404416; log 1057)
 				while (l->current_anim_state != AS_NULL);
 
 				if (!item->active)

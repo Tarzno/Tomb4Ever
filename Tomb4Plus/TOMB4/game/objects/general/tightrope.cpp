@@ -12,8 +12,28 @@
 #include "../../delstuff.h"
 
 #include "../../trng/trng.h"
+#include "../../trng/trng_script_parser.h"   // ng_script_is_trng
 
-// Imported from Troye's Tomb5 project
+// Imported from Troye's Tomb5 project, then compared routine by routine with
+// TRNG 1.3.0.7 (log 832): fall test 0x1001c86f, initialise 0x1001c8ec,
+// collision 0x1001c94c, pose 0x1001cb19, walk 0x1001cc39, fall 0x1001cd99.
+// What TRNG adds to TR5's rope is the item's OCB, kept from the moment Lara
+// steps on (word 0x101933da), and a "keys off" byte (0x101933d8):
+//   OCB 0   TR5's rope.
+//   OCB 1   hard: a Left or Right pressed in balance makes her lean that way
+//           with the keys off; while she leans, at frame 17 of the lean the
+//           correcting key must be held and the other not, or the keys go off;
+//           the random loss of balance comes twice as often while standing.
+//   OCB 2   very hard: the same with the test at frame 13, and twice as often
+//           while walking too.
+//   OCB 3   impossible: the keys are off from the first step.
+//   negative: she rights herself without a key.
+// "Keys off" hides Left and Right from every later test until the next rope,
+// so the lean runs into the fall. The five bytes are in no savegame chunk of
+// TRNG; this port keeps them in its private chunk 0x8464.
+// A rope whose item status is not 0 cannot be stepped on - that is how TRNG's
+// actions 77 / 78 ("disable / enable tight-rope") work; the Tomb5 code tested
+// Lara's gravity flag in that place.
 
 LARA_TIGHTROPE_EXTRASTATE lara_tightrope_extrastate;
 
@@ -33,27 +53,59 @@ static void GetTighRopeFallOff(int32_t chance) {
 	}
 }
 
+// Left / Right pressed in balance on a hard rope: lean that way, keys off.
+static bool TightRopeFutileKey(ITEM_INFO* item) {
+	if (item->goal_anim_state == AS_TROPEFALL_L || item->goal_anim_state == AS_TROPEFALL_R)
+		return true;
+
+	if (input & IN_LEFT) {
+		item->goal_anim_state = AS_TROPEFALL_L;
+		lara_tightrope_extrastate.NoKeys = 1;
+		return true;
+	}
+
+	if (input & IN_RIGHT) {
+		item->goal_anim_state = AS_TROPEFALL_R;
+		lara_tightrope_extrastate.NoKeys = 1;
+		return true;
+	}
+
+	return false;
+}
+
+static inline int32_t TightRopeInput() {
+	return lara_tightrope_extrastate.NoKeys ? input & ~(IN_LEFT | IN_RIGHT) : input;
+}
+
 void lara_as_trpose(ITEM_INFO* item, COLL_INFO* coll) {
 	// Added to better match TRNG
 	coll->enable_baddie_push = false;
 	coll->enable_spaz = false;
 
+	const int16_t ocb = lara_tightrope_extrastate.Ocb;
+	int32_t in;
+
 	if (input & IN_LOOK)
 		LookUpDown();
 
-	GetTighRopeFallOff(127);
+	if (!(ocb & 0x80) && ocb != 0 && TightRopeFutileKey(item))
+		return;
+
+	GetTighRopeFallOff((ocb & 0xff) ? 63 : 127);
 
 	if (lara_item->current_anim_state == AS_TROPEFALL_L)
 		return;
+
+	in = TightRopeInput();
 
 	if (lara_tightrope_extrastate.TightRopeFall) {
 		if (GetRandomControl() & 1)
 			item->goal_anim_state = AS_TROPEFALL_R;
 		else
 			item->goal_anim_state = AS_TROPEFALL_L;
-	} else if (input & IN_FORWARD)
+	} else if (in & IN_FORWARD)
 		item->goal_anim_state = AS_TROPEWALK;
-	else if (input & IN_ROLL || input & IN_BACK) {
+	else if (in & IN_ROLL || in & IN_BACK) {
 		if (item->anim_number == LARA_ANIM_TRPOSE) {
 			item->current_anim_state = AS_TROPETURN;
 			item->anim_number = LARA_ANIM_TROPETURN;
@@ -68,11 +120,9 @@ void lara_as_trwalk(ITEM_INFO* item, COLL_INFO* coll) {
 	coll->enable_baddie_push = false;
 	coll->enable_spaz = false;
 
-	if (item->trigger_flags > 0) {
-		NGLog(NG_LOG_TYPE_UNIMPLEMENTED_FEATURE, "Trigger flags are not yet supported for tightropes.");
-	}
-
+	const int16_t ocb = lara_tightrope_extrastate.Ocb;
 	FLOOR_INFO* floor;
+	int32_t in;
 	int16_t room_number;
 
 	if (lara_tightrope_extrastate.TightRopeOnCount)
@@ -86,15 +136,20 @@ void lara_as_trwalk(ITEM_INFO* item, COLL_INFO* coll) {
 			item->goal_anim_state = AS_TROPEGETOFF;
 		}
 	} else {
-		GetTighRopeFallOff(127);
+		if (ocb > 0 && TightRopeFutileKey(item))
+			return;
+
+		GetTighRopeFallOff((int8_t)(ocb & 0xff) > 1 ? 63 : 127);
 	}
 
 	if (lara_item->current_anim_state != AS_TROPEFALL_L) {
-		if (input & IN_LOOK)
+		in = TightRopeInput();
+
+		if (in & IN_LOOK)
 			LookUpDown();
 
 		if (item->goal_anim_state != AS_TROPEGETOFF &&
-		        (lara_tightrope_extrastate.TightRopeFall || (input & (IN_BACK | IN_ROLL) || !(input & IN_FORWARD)) && !lara_tightrope_extrastate.TightRopeOnCount && !lara_tightrope_extrastate.TightRopeOff))
+		        (lara_tightrope_extrastate.TightRopeFall || (in & (IN_BACK | IN_ROLL) || !(in & IN_FORWARD)) && !lara_tightrope_extrastate.TightRopeOnCount && !lara_tightrope_extrastate.TightRopeOff))
 			item->goal_anim_state = AS_TROPEPOSE;
 	}
 }
@@ -104,8 +159,9 @@ void lara_as_trfall(ITEM_INFO* item, COLL_INFO* coll) {
 	coll->enable_baddie_push = false;
 	coll->enable_spaz = false;
 
+	const int16_t ocb = lara_tightrope_extrastate.Ocb;
 	PHD_VECTOR pos;
-	int32_t UndoInput, WrongInput, UndoAnim, UndoFrame;
+	int32_t UndoInput, WrongInput, UndoAnim, UndoFrame, in;
 
 	if (item->anim_number == LARA_ANIM_TROPEFALLOFF_L || item->anim_number == LARA_ANIM_TROPEFALLOFF_R) {
 		if (item->frame_number == anims[item->anim_number].frame_end) {
@@ -141,15 +197,26 @@ void lara_as_trfall(ITEM_INFO* item, COLL_INFO* coll) {
 	} else
 		return;
 
-	UndoFrame = anims[item->anim_number].frame_end + anims[UndoAnim].frame_base - item->frame_number;
+	// The hard ropes' moment of truth: at one frame of the lean (17 with OCB 1,
+	// 13 otherwise) the correcting key must be down and the other up.
+	if (ocb > 0 && !lara_tightrope_extrastate.NoKeys &&
+	        item->frame_number - anims[item->anim_number].frame_base == (ocb == 1 ? 17 : 13) &&
+	        ((input & WrongInput) || !(input & UndoInput))) {
+		item->goal_anim_state = item->anim_number == LARA_ANIM_TROPEFALL_L ? AS_TROPEFALL_L : AS_TROPEFALL_R;
+		lara_tightrope_extrastate.NoKeys = 1;
+		return;
+	}
 
-	if (input & UndoInput && !lara_tightrope_extrastate.TightRopeOnCount) {
+	UndoFrame = anims[item->anim_number].frame_end + anims[UndoAnim].frame_base - item->frame_number;
+	in = TightRopeInput();
+
+	if ((ocb < 0 || in & UndoInput) && !lara_tightrope_extrastate.TightRopeOnCount) {
 		item->anim_number = (int16_t)UndoAnim;
 		item->frame_number = (int16_t)UndoFrame;
 		item->current_anim_state = AS_TROPEUNDOFALL;
 		item->goal_anim_state = AS_TROPEPOSE;
 		lara_tightrope_extrastate.TightRopeFall--;
-	} else if (input & WrongInput && lara_tightrope_extrastate.TightRopeOnCount < 10)
+	} else if (in & WrongInput && lara_tightrope_extrastate.TightRopeOnCount < 10)
 		lara_tightrope_extrastate.TightRopeOnCount += (GetRandomControl() & 3) + 2;
 }
 
@@ -176,7 +243,7 @@ void TightRopeCollision(int16_t item_num, ITEM_INFO* l, COLL_INFO* coll) {
 
 	item = &items[item_num];
 
-	if (input & IN_ACTION && l->current_anim_state == AS_STOP && l->anim_number == LARA_ANIM_BREATH && !l->gravity_status &&
+	if (input & IN_ACTION && l->current_anim_state == AS_STOP && l->anim_number == LARA_ANIM_BREATH && item->status == 0 &&
 	        lara.gun_status == LG_NO_ARMS || lara.IsMoving && lara.GeneralPtr == item_num) {
 		item->pos.y_rot += 0x8000;
 
@@ -193,6 +260,14 @@ void TightRopeCollision(int16_t item_num, ITEM_INFO* l, COLL_INFO* coll) {
 				lara_tightrope_extrastate.TightRopeOnCount = 60;
 				lara_tightrope_extrastate.TightRopeOff = 0;
 				lara_tightrope_extrastate.TightRopeFall = 0;
+				lara_tightrope_extrastate.Ocb = ng_script_is_trng ? item->trigger_flags : 0;
+				lara_tightrope_extrastate.NoKeys = lara_tightrope_extrastate.Ocb == 3;
+
+				if (T4P_GETENV("T4P_DEBUG_TIGHTROPE")) {
+					fprintf(stderr, "TIGHTROPE: on rope item %d, ocb %d, keys %s\n", (int32_t)item_num,
+					        (int32_t)lara_tightrope_extrastate.Ocb, lara_tightrope_extrastate.NoKeys ? "off" : "on");
+					fflush(stderr);
+				}
 			} else
 				lara.GeneralPtr = item_num;
 		} else if (lara.IsMoving && lara.GeneralPtr == item_num)
@@ -208,4 +283,6 @@ void SetupLaraTightropeExtraState() {
 	lara_tightrope_extrastate.TightRopeFall = 0;
 	lara_tightrope_extrastate.TightRopeOff = 0;
 	lara_tightrope_extrastate.TightRopeOnCount = 0;
+	lara_tightrope_extrastate.Ocb = 0;
+	lara_tightrope_extrastate.NoKeys = 0;
 }

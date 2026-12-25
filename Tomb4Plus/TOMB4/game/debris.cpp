@@ -6,6 +6,7 @@
 #include "../specific/3dmath.h"
 #include "draw.h"
 #include "../tomb4/mod_config.h"
+#include "trng/trng_flep_patches.h"
 
 #define MAX_DEBRIS 256
 
@@ -71,6 +72,7 @@ void TriggerDebris(GAME_VECTOR* pos, void* TextInfo, int16_t* Offsets, int32_t* 
 	dptr->x = pos->x;
 	dptr->y = pos->y;
 	dptr->z = pos->z;
+	dptr->vs_stamp = ng_flep_vs.stamp;   // FLEP's vertex shader, 0x432C10 (log 898)
 
 	if (DebrisFlags & 1) {
 		dptr->Dir = int16_t(GetRandomControl() << 1);
@@ -207,6 +209,10 @@ void ShatterObject(SHATTER_ITEM* shatter_item, MESH_INFO* StaticMesh, int16_t Nu
 		RotY = shatter_item->YRot;
 		rgb = 0;
 	} else {
+		// FLEP's vertex shader (0x432F59, log 898): a static's debris are
+		// stamped with its slot and mesh -1.
+		if (NGFlepExePatches()->vertex_shader_base)
+			ng_flep_vs.stamp = (int16_t)(uint16_t)(StaticMesh->static_number | 0xFC00);
 		meshp = meshes[static_objects[StaticMesh->static_number].mesh_number];
 		TPos.x = StaticMesh->x;
 		TPos.y = StaticMesh->y;
@@ -224,6 +230,18 @@ void ShatterObject(SHATTER_ITEM* shatter_item, MESH_INFO* StaticMesh, int16_t Nu
 
 	if (nVtx > 256)
 		nVtx = 256;
+
+	// A mesh with no vertices (Movement At The Monastery's static slot 59: an empty mesh the
+	// level places as invisible markers in the snowmobile hall and shatters with flipeffect 160
+	// from HEAVY triggers under them) has nothing to scatter. The loader gives such a mesh no
+	// Buffer, and the centre below divides by the vertex count; stock tomb4 (0x433106, IDIV ESI
+	// with ESI = 0) divides by zero here too, so the original would trap on Windows if a trigger
+	// ever reached it. Bail out with no debris; the caller still removes the static (log 648).
+	if (nVtx <= 0 || !mesh->Buffer) {
+		Log(1, "ShatterObject: mesh with no vertices (static slot %d, %d verts) - no debris",
+		    shatter_item ? -1 : (int32_t)StaticMesh->static_number, nVtx);
+		return;
+	}
 
 	phd_PushUnitMatrix();
 	phd_RotY(RotY);

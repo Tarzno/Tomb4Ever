@@ -19,6 +19,9 @@
 #include "control.h"
 #include "tomb4fx.h"
 #include "../tomb4/tomb4plus/t4plus_objects.h"
+#include "trng/trng_kitten.h"
+#include "trng/trng_flep_patches.h"
+#include "trng/trng_script_parser.h"   // NG_STATIC_OCB_SCALE
 
 static int16_t FireBounds[12] = { 0, 0, 0, 0, 0, 0, -1820, 1820, -5460, 5460, -1820, 1820 };
 static ITEM_INFO* TorchItem = 0;
@@ -87,7 +90,7 @@ void FireCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll) {
 			FireBounds[1] = CLICK_SIZE;
 			FireBounds[2] = 0;
 			FireBounds[3] = BLOCK_SIZE;
-			FireBounds[4] = -(HALF_BLOCK_SIZE + QUARTER_CLICK_SIZE) + 24;
+			FireBounds[4] = -(HALF_BLOCK_SIZE + QUARTER_CLICK_SIZE) - 24;	// -600 (0x41F494; the decomp -552 - log 1057)
 			FireBounds[5] = (HALF_BLOCK_SIZE + QUARTER_CLICK_SIZE) + 24;
 		} else if (item->object_number == SPRINKLER) {
 			FireBounds[0] = -CLICK_SIZE;
@@ -104,7 +107,12 @@ void FireCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll) {
 			if (item->object_number == SPRINKLER)
 				l->anim_number = LARA_ANIM_LIGHT_TORCH4;
 			else {
-				l->item_flags[3] = 1;
+				// Plugin_Kitten's 0x41F525 binary hook overwrites exactly this
+				// write with `item_flags[3] = 0`: in Kitten Adventure the torch
+				// is a crystal-sampling device, so the lighting animation must
+				// complete WITHOUT leaving the torch lit (LaraTorch copies this
+				// flag into lara.LitTorch when the animation ends).
+				l->item_flags[3] = NGKittenPluginPresent() ? 0 : 1;
 				l->anim_number = int16_t((abs(l->pos.y_pos - item->pos.y_pos) >> 8) + LARA_ANIM_LIGHT_TORCH1);
 			}
 
@@ -125,7 +133,12 @@ void FireCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll) {
 			lara.LitTorch = 0;
 		}
 
+		// The ignition's trigger test accepts EVERY trigger type on the
+		// emitter's sector, matching the real engine's torch context global
+		// (see TestTriggers' heavy default case).
+		FireTriggerTest = true;
 		TestTriggersAtXYZ(item->pos.x_pos, item->pos.y_pos, item->pos.z_pos, item->room_number, 1, item->flags & IFL_CODEBITS);
+		FireTriggerTest = false;
 		item->flags |= IFL_CODEBITS;
 		item->item_flags[3] = 0;
 		item->status = ITEM_ACTIVE;
@@ -224,7 +237,8 @@ void DoFlameTorch() {
 		GetLaraJointPos(&pos, LMX_HAND_L);
 		TriggerDynamic(pos.x, pos.y, pos.z, 12 - (GetRandomControl() & 1), (GetRandomControl() & 0x3F) + 192, (GetRandomControl() & 0x1F) + 96, 0);
 
-		if (!(wibble & 7))
+		// FLEP 0x41F8EA: a particle every frame instead of every 8th.
+		if (!(wibble & 7) || NGFlepExePatches()->torch_flame_every_frame_held)
 			TriggerTorchFlame(int16_t(lara_item - items), 0);
 
 		TorchItem = lara_item;
@@ -272,8 +286,8 @@ void FlameTorchControl(int16_t item_number) {
 	item->pos.z_pos += zv;
 
 	if (room[item->room_number].flags & ROOM_UNDERWATER) {
-		item->fallspeed += (5 - item->fallspeed) >> 1;
-		item->speed += (5 - item->speed) >> 1;
+		item->fallspeed += (5 - item->fallspeed) / 2;
+		item->speed += (5 - item->speed) / 2;
 
 		if (item->item_flags[3])
 			item->item_flags[3] = 0;
@@ -298,7 +312,24 @@ void FlameTorchControl(int16_t item_number) {
 			pos.y_pos = meshlist[0]->y;
 			pos.z_pos = meshlist[0]->z;
 			pos.y_rot = meshlist[0]->y_rot;
-			ItemPushLaraStatic(item, (int16_t*)&sinfo->x_minc, &pos, &mycoll);
+
+			// TRNG (patch 0x121 at 0x41FB92, 1.3.0.7 0x100d9e0f): pushed off a static scaled by
+			// its OCB at its scaled size (log 1060).
+			int16_t* box = (int16_t*)&sinfo->x_minc;
+			int16_t scaled[6];
+
+			if (meshlist[0]->Flags & NG_STATIC_OCB_SCALE) {
+				const int32_t units = meshlist[0]->Flags & NG_STATIC_OCB_SCALE_MASK;
+
+				if (units > 0 && units != NG_STATIC_OCB_SCALE_IDENTITY) {
+					for (int32_t b = 0; b < 6; b++)
+						scaled[b] = (int16_t)(((int32_t)box[b] * units) / NG_STATIC_OCB_SCALE_IDENTITY);
+
+					box = scaled;
+				}
+			}
+
+			ItemPushLaraStatic(item, box, &pos, &mycoll);
 		}
 
 		item->speed >>= 1;
@@ -308,7 +339,8 @@ void FlameTorchControl(int16_t item_number) {
 		TriggerDynamic(item->pos.x_pos, item->pos.y_pos, item->pos.z_pos, 12 - (GetRandomControl() & 1),
 		               (GetRandomControl() & 0x3F) + 192, (GetRandomControl() & 0x1F) + 96, 0);
 
-		if (!(wibble & 7))
+		// FLEP 0x41FBFF: likewise for a torch lying on the floor.
+		if (!(wibble & 7) || NGFlepExePatches()->torch_flame_every_frame_floor)
 			TriggerTorchFlame(item_number, 1);
 
 		TorchItem = item;

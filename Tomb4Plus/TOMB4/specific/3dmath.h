@@ -14,6 +14,7 @@ void phd_TranslateAbs(int32_t x, int32_t y, int32_t z);
 void phd_GetVectorAngles(int32_t x, int32_t y, int32_t z, int16_t* angles);
 uint32_t mGetAngle(int32_t x, int32_t z, int32_t x1, int32_t z1);
 void AlterFOV(int16_t fov);
+void AlterFOVVanillaHorizontal(int16_t fov);
 int32_t phd_atan(int32_t x, int32_t y);
 uint32_t phd_sqrt(uint32_t num);
 void ScaleCurrentMatrix(PHD_VECTOR* vec);

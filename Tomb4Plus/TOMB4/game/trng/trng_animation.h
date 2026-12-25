@@ -40,3 +40,13 @@ enum FANFlags {
 };
 
 extern void NGProcessAnimations();
+
+// AnimationSlot= records: a slot's own animation rules (log 1209).
+struct NG_ANIMATION;
+void NGAnimationSlotsClear(int32_t level);
+void NGAnimationSlotAdd(int32_t level, int16_t slot, int16_t action_type, const NG_ANIMATION &animation);
+void NGAnimationSlotsStartLevel();
+void NGAnimationSlotItemCreated(int16_t item_number);
+void NGProcessAnimationSlots(const int16_t *rooms, int32_t room_count);
+
+bool NGDisablePushAway();   // CUST_DISABLE_PUSH_AWAY_ANIMATION / FAN_DISABLE_PUSHAWAY (log 802)

@@ -17,8 +17,19 @@
 #include "../../lara.h"
 #include "../../gameflow.h"
 #include "../../../tomb4/mod_config.h"
+#include "../../trng/trng_flep_patches.h"
 
 static BITE_INFO sas_fire = { 0, 300, 64, 7 };
+
+// The record at exe 0x4AB220 - a Customizer table ("Customize sas gun", log 745;
+// FLEP writes {0, 64, 300, 7} into every game it patches).
+static void SyncSasFire() {
+	const int32_t *b = NGFlepExePatches()->sas_grenade_bite;
+	sas_fire.x = b[0];
+	sas_fire.y = b[1];
+	sas_fire.z = b[2];
+	sas_fire.mesh_num = b[3];
+}
 
 void InitialiseInjuredSas(int16_t item_number) {
 	ITEM_INFO* item;
@@ -55,6 +66,7 @@ void InjuredSasControl(int16_t item_number) {
 }
 
 static void SasFireGrenade(ITEM_INFO* sas, int16_t xrot, int16_t yrot) {
+	SyncSasFire();
 	ITEM_INFO* item;
 	FLOOR_INFO* floor;
 	PHD_VECTOR pos;
@@ -113,7 +125,10 @@ static void SasFireGrenade(ITEM_INFO* sas, int16_t xrot, int16_t yrot) {
 	item->current_anim_state = item->pos.x_rot;
 	item->goal_anim_state = item->pos.y_rot;
 	item->required_anim_state = 0;
-	item->hit_points = 120;
+	// The fuse (0x40DBDB): 120 frames in stock. The game's own value when its
+	// exe changes it - FLEP's "Grenade Timer" sets this site and Lara's
+	// together; ABC's 0 means no fuse, a burst on contact only (log 952).
+	item->hit_points = (int16_t)NGFlepExePatches()->sas_grenade_fuse;
 	AddActiveItem(item_number);
 }
 
@@ -129,6 +144,7 @@ void InitialiseSas(int16_t item_number) {
 }
 
 void SasControl(int16_t item_number) {
+	SyncSasFire();
 	ITEM_INFO* item;
 	CREATURE_INFO* sas;
 	AI_INFO info;
@@ -213,6 +229,9 @@ void SasControl(int16_t item_number) {
 						item->pos.y_rot -= DEGREES_TO_ROTATION(10);
 					else
 						item->pos.y_rot += DEGREES_TO_ROTATION(10);
+				// The exe's own error, kept (log 1033): here and four times below it asks
+				// `lara.vehicle != 0` (0x40D2C2 ..), where "none" is -1 - always true, so
+				// a soldier without AI bits stops and turns instead of walking up.
 				} else if (item->ai_bits == MODIFY || lara.vehicle) {
 					if (abs(info.angle) < DEGREES_TO_ROTATION(2))
 						item->pos.y_rot += info.angle;
@@ -290,7 +309,7 @@ void SasControl(int16_t item_number) {
 					head = info.angle;
 
 				sas->maximum_turn = DEGREES_TO_ROTATION(10);
-				tilt = angle >> 1;
+				tilt = angle / 2;
 
 				if (lara.vehicle) {
 					if (item->ai_bits == MODIFY || !item->ai_bits) {
@@ -393,8 +412,12 @@ void SasControl(int16_t item_number) {
 				break;
 
 			case 15:
-				torso_y = info.angle;
-				torso_x = info.x_angle;
+
+				if (info.ahead) {   // 0x40D6C0 (log 1054)
+					torso_y = info.angle;
+					torso_x = info.x_angle;
+				}
+
 				break;
 
 			case 16:

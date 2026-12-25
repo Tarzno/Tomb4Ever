@@ -1,4 +1,5 @@
 #pragma once
+#include "../../tomb4/legacy_saves.h"
 
 enum NG_FLIPEFFECTS {
 	INVENTORY_REMOVE_INVENTORY_ITEM = 47,
@@ -261,6 +262,10 @@ enum NG_FLIPEFFECTS {
 	VARIABLES_GENERATE_IN_X_NUMERIC_VARIABLE_A_RANDOM_CURRENTVALUE = 304,
 	VARIABLES_PERFORM_OPERATION_X_NUMERICVARIABLE_AND_NUMBER = 305,
 	INVENTORY_POP_UP_INVENTORY_TO_SELECT_X_ITEM_IN_WAY = 306,
+	VARIABLES_SET_THE_X_ANIMATION_AS_SELECTED_ANIMATION_MEMORY = 307,
+	VARIABLES_LOG_PRINT_IN_LOG_FILE_THE_X_EXTRA_NG_STRING = 308,
+	VARIABLES_LOG_PRINT_THE_VALUE_OF_X_NUMERIC_VARIABLE_IN_E_FORMAT = 309,
+	COLLISION_SET_THE_X_SIDE_OF_CLOSED_SECTOR_AS_NON_HANGABLE_FROM_LARA = 330,
 	CUSTOM_BAR_SHOW_THE_X_CUSTOM_BAR_ON_SCREEN_FOR_SECONDS = 331,
 	CUSTOM_BAR_HIDE_THE_X_CUSTOM_BAR = 332,
 	FLIPMAP_ALTERNATIVE_CONTINOUSLY_THE_X_FLIPMAP_WITH_THE_E_FRAME_INTERVAL = 333,
@@ -342,7 +347,37 @@ enum NG_FLIPEFFECTS {
 	IMAGES_PERFORM_X_INPUT_BOX_PARAMETERS_AND_WAIT_FOR_PLAYER_INPUT = 409,
 	VARIABLES_CLEAR_X_TEXT_VARIABLE = 410,
 	LARA_SET_X_OPACITY_LEVEL_OFLARA_FOR_E_SECONDS = 411,
+	// TRNG 1.3.1.0 only, from here on (1.3.0.7's table ends at 411).
+	INVENTORY_SET_INFINITE_AMOUNT_OF_X_INVENTORY_ITEM = 412,
+	LARA_COPY_TO_X_EXTRA_LARA_SLOT_THE_MESHES_FROM_E_SLOT = 413,
+	COPY_MESH_TO_X_SLOT_THE_MESHES_FROM_E_SLOT = 414,
+	LARA_COPY_MESHES_OF_LARA_FROM_X_SLOT_TO_E_SLOTS = 415,
+	COPY_MESH_FROM_X_SLOT_TO_HORIZON_SLOT = 416,
+	FMV_SET_X_FMV_AS_NEWLY_PLAYABLE = 417,
+	LARA_FORCE_X_ANIMATION_OF_E_EXTRA_LARA_SLOT = 418,
+	LARA_SWAP_E_MESH_OF_LARA_WITH_SAME_MESH_OF_X_SLOT = 419,
+	LARA_SWAP_RIGHT_HAND_MESH_WITH_E_MESH_OF_X_SLOT = 420,
+	LARA_SWAP_LEFT_HAND_MESH_WITH_E_MESH_OF_X_SLOT = 421,
+	LARA_PERFORM_X_ANIMATION_OF_CUSTOM_LARA_FROM_E_FRAME = 422,
+	LARA_PERFORM_X_ANIMATION_OF_CUSTOM_LARA_WITH_E_STATE_ID = 423,
+	TEXT_PRINT_UNLIMITED_X_EXTRA_NG_STRING_WITH_FORMATTERS = 424,
+	TEXT_PRINT_X_EXTRA_NG_STRING_WITH_FORMATTERS_FOR_E_SECONDS = 425,
+	CAMERA_TURN_OF_X_DEGREES_CLOCKWISE_IN_E_FRAMES = 426,
+	CAMERA_RESET_TURNING_IN_X_FRAMES = 427,
+	CAMERA_TURN_OF_X_DEGREES_COUNTER_CLOCKWISE_IN_E_FRAMES = 428,
+	CAMERA_TURN_FULL_CIRCLE_WITH_E_DIRECTION_IN_X_FRAMES = 429,
+	CAMERA_RIPPLING_EFFECT_BY_X_DEGREES_IN_E_FRAMES = 430,
+	CAMERA_EARTHQUAKE_EFFECT_BY_X_DEGREES_IN_E_FRAMES = 431,
+	TEXT_START_CHAIN_TEXTS_WITH_0_255_STRING_AND_PROPORTIONAL_E_TIME = 432,
+	TEXT_START_CHAIN_TEXTS_WITH_256_511_STRING_AND_PROPORTIONAL_E_TIME = 433,
+	VARIABLES_PERFORM_THE_CHANGE_SIGN_X_OPERATION_ON_CURRENT_VALUE = 434,
+	VARIABLES_PERFORM_THE_E_OPERATION_BETWEEN_CURRENT_VALUE_AND_X_VARIABLE = 435,
+	VARIABLES_COPY_TO_X_VARIABLE_TWO_TO_THE_POWER_OF_E = 436,
+	SLOT_SCALE_SIZE_OF_ITEMS_WITH_DATA_OF_X_PARAMETERS_COMMAND = 437,
 };
+
+// The object slot of entry <n> of TRNG's inventory-item list (flipeffects 47-50 and 412, action 97); NO_ITEM past its end.
+extern int16_t NGGetInventoryObjectIDForByte(uint8_t inventory_id);
 
 const uint32_t NG_INPUT_CODES[] = { (uint32_t)IN_ALL, IN_FORWARD, IN_BACK, IN_LEFT, IN_RIGHT,
                                     IN_DUCK, IN_SPRINT, IN_WALK, IN_JUMP, IN_ACTION, IN_DRAW,
@@ -350,6 +385,14 @@ const uint32_t NG_INPUT_CODES[] = { (uint32_t)IN_ALL, IN_FORWARD, IN_BACK, IN_LE
                                     0x00000880, IN_PAUSE, IN_SAVE, IN_LOAD,
                                     0x10000000
                                   };
+
+// Stock flipeffect 53, "Keyboard. Simulate the receivement of <&>keyboard
+// command for (E) time". Exposed because plugin triggers call it the way a
+// level would - AkyVMix01's flipeffect 509 performs it through TRNG's
+// SRV_PERFORM_FLIPEFFECT service rather than reimplementing the key press.
+// `input` indexes NG_INPUT_CODES, `timer` indexes NG_SIMULATION_TIMES.
+extern bool keyboard_simulate_receivement_of_keyboard_command(uint8_t input, uint8_t timer);
+bool hide_screen_for_time(int32_t seconds, bool black_screen);   // flipeffect 54; 0 = until something shows it
 
 const int32_t NG_SIMULATION_TIMES[] = {
 	0,
@@ -389,6 +432,7 @@ struct NGScannedFlipEffect {
 	uint32_t offset_floor_data;
 	uint16_t indice;
 	uint16_t plugin_id;
+	int32_t floor_timer;   // NGGetFloorTriggerTimer() of its own floor trigger (log 1239)
 };
 
 extern uint32_t scanned_flipeffect_count;
@@ -396,7 +440,238 @@ extern NGScannedFlipEffect scanned_flipeffects[NG_MAX_SCANNED_FLIPEFFECTS];
 extern uint32_t old_flipeffect_count;
 extern NGOldTrigger old_flipeffects[NG_MAX_OLD_FLIPEFFECTS];
 
+// Flipeffect 100 (set one of Lara's meshes from another slot) - the per-mesh
+// source slot, so a swap survives a save/load. 0 = her normal mesh.
+void NGResetLaraMeshSwaps();
+int16_t NGGetLaraMeshSourceSlot(int32_t lara_mesh);
+
+// Flipeffects 99 / 105 / 415 (whole-body skin swap) and 108 (holsters), and 106, which
+// copies Lara's meshes into the donor slots (log 891). The slots written are saved by
+// their end state (chunk 0x846E); 340 / 341 / 344 tell NGNoteSlotMeshesExchanged when
+// they move such a slot's pointers.
+bool NGSwapLaraSkinFromSlot(uint8_t base_slot, uint8_t way, int32_t flip);
+bool NGBackupLaraSkinIntoSlot(uint8_t swap_index, uint8_t way);
+void NGResetSkinBackupSlots();
+int32_t NGGetSkinBackupSlotCount();
+int32_t NGGetSkinBackupSlot(int32_t index);
+void NGNoteSlotMeshesExchanged(int32_t slot_a, int32_t slot_b);
+// Flipeffects 64 / 360 (timer 0 = until removed) and 204; also a speech's texts (trng_speech.cpp).
+bool print_ngextra_x_string_on_screen_for_e_seconds(uint16_t string_id, uint8_t timer, bool own_place = false);
+bool camera_set_cinema_effect_type_for_seconds(uint8_t timer, uint8_t extra_timer);   // 369
+void NGRemoveExtraStringFromScreen(uint16_t string_id);
+
+int32_t NGMeshEntryOfPointer(const int16_t* mesh);
+// `alternate`: the odd entry of the mesh's pair, the one action 92 exchanges (log 1234).
+void NGRestoreSkinBackupSlotMesh(int32_t slot, int32_t mesh, int32_t entry, bool alternate, bool carry);
+// The headers joints and hair put on by 99 / 105 took over (log 1247): mesh entry, x, y, z, vertex count, shifted.
+int32_t NGGetGivenMeshHeaderCount();
+void NGGetGivenMeshHeader(int32_t index, uint16_t out[6]);
+void NGRestoreGivenMeshHeader(const uint16_t words[6]);
+void NGDebugPrintLaraSkinMeshes(int32_t flip, int32_t base_slot);
+void NGDebugPrintSlotMeshes(const char* when, int32_t slot);
+bool NGSetLaraHolstersVisible(uint8_t hide);
+
+// Flipeffect 107. Read by LaraGun(); savegame chunk 0x8441.
+bool NGSetLaraWeaponsDisabled(uint8_t disable);
+bool NGAreLaraWeaponsDisabled();
+void NGRestoreLaraWeaponsDisabled(uint16_t disabled);
+void NGResetLaraWeaponsDisabled();
+
+// Savegame support for 99/105 (T4Plus chunk 0x8440): the slot ids of her skin, joints, hair
+// and shooting head - since log 1247 only whether her skin is LARA's own table.
+void NGGetLaraSkinSlots(uint16_t *skin, uint16_t *joints, uint16_t *hair, uint16_t *scream);
+void NGResetLaraSkinSlots();
+
+// Savegame chunk 0x8464 (log 723): the far view set by flipeffect 159 and a
+// running fog ramp / pulse (flipeffects 195/196/198).
+struct NGFogRampSavedState {
+	uint16_t flags;   // 1 running, 2 pulse
+	float from, to;
+	int32_t period, tick;
+};
+void NGResetFarViewOverride();
+uint8_t NGGetFarViewOverride();
+void NGRestoreFarViewOverride(uint8_t sectors);
+void NGGetFogRampSavedState(NGFogRampSavedState *out);
+void NGRestoreFogRampSavedState(const NGFogRampSavedState *in);
+void NGRestoreLaraSkinSlots(uint16_t skin, uint16_t joints, uint16_t hair, uint16_t scream, bool hub);
+void NGSetLaraMeshSourceSlot(int32_t lara_mesh, int16_t slot);
+void NGDebugForceLaraMeshSwap();
+void NGDebugDumpSlotMeshes();
+
 extern int32_t NGExecuteFlipEffect(uint16_t plugin_id, uint16_t flip_number, int16_t full_timer, uint32_t flags);
 extern void NGExecuteFlipEffects();
 extern void NGCaptureFlipEffect(uint16_t flip_number, uint16_t timer, uint32_t flip_offset);
 extern void NGResetScanFlipEffects();
+extern void NGResetFlipmapAlternation();
+extern void NGProcessFlipmapAlternation();
+
+// FE 333/334 state, persisted in savegames via T4Plus chunk 0x8433.
+struct NG_FLIPMAP_ALTERNATION {
+	bool active;
+	int32_t interval;
+	int32_t counter;
+};
+extern NG_FLIPMAP_ALTERNATION ng_flipmap_alternation[];
+
+// Flipeffect 172 - "Statics. Rotation. Rotate static with data of <&>Parameters
+// list". <&> names a PARAM_ROTATE_ITEM record (NG block 0x1b category 3,
+// plugin_id 0), which was already parsed into current_rotate_items[] but had no
+// runtime at all.
+//
+// Only the HORIZONTAL rotation is modelled - a room static has a single y_rot
+// and no vertical rotation to drive (MESH_INFO is x/y/z, y_rot, shade, Flags,
+// static_number). Every record this level ships leaves the ROTV_ fields IGNORE,
+// so nothing is lost here; a record asking for vertical rotation is reported.
+//
+// Record fields used: FlagsRotation (FROT_LOOP = 1 -> endless, angle ignored),
+// ItemIndex (an NGLE static id, resolved through ng_static_id_table like the
+// other static flipeffects), DirHRotation (ROTH_CLOCKWISE 1 / ROTH_INV_CLOCKWISE
+// 2 / ROTH_NONE 0xffff), HRotationAngle ($4000 = 90 degrees) and
+// SpeedHRotation (added to the orientation 30 times a second).
+void NGStartStaticRotation(uint16_t record_id);
+void NGUpdateStaticRotations();
+
+// Flipeffect 173's moveable equivalent.
+void NGStartItemRotation(uint16_t record_id);
+void NGUpdateItemRotations();
+void NGResetItemRotations();
+
+// Flipeffects 97 / 98 - TRNG backup files.
+void NGRequestBackupSave(int32_t index);
+void NGRequestBackupLoad(int32_t index, int32_t mode);
+int32_t NGProcessBackupRequest();
+void NGResetBackupRequest();
+
+// Flipeffect 344.
+void NGSwapHorizonMesh(uint16_t list_index);
+// TRNG's own list of a level's mesh exchanges, chunk 0x8019 (log 1053).
+void NGResetMeshSwapRecords();
+void NGNoteMeshSwapRecord(uint16_t way, int32_t slot, int32_t other_slot);
+int32_t NGGetMeshSwapRecordCount();
+void NGGetMeshSwapRecord(int32_t index, uint16_t out[3]);
+void NGRestoreMeshSwapRecord(uint16_t way, int32_t slot, int32_t other_slot, bool run);
+#if T4P_LEGACY_SAVES
+void NGNoteHorizonSwapOfOldSave(uint16_t list_index);
+#endif
+// Rotations, colours, the fog's ramp, free hands and alternating flipmaps as TRNG's
+// progressive-action records (log 1053).
+struct NGProgressiveAction;
+int32_t NGSynthesizeFlipeffectRecords(NGProgressiveAction *out, int32_t max_out);
+bool NGRestoreFlipeffectRecord(const NGProgressiveAction *record);
+int32_t NGGetSwappedHorizonMeshCount();
+uint16_t NGGetSwappedHorizonMesh(int32_t index);
+void NGResetSwappedHorizonMeshes();
+
+// Flipeffects 340/341: slot-level mesh-pointer swaps (chunk 0x844E).
+void NGSwapSlotMeshes(int32_t slot_a, int32_t slot_b, int32_t flip);
+// Resolve a #SWAP_MESH_SLOT# list index (a trigger's <&>/(E) slot selector) to
+// an engine object slot, or -1 if out of range. Shared by the mesh-swap
+// flipeffects and ActionNG 37.
+int32_t NGResolveSwapMeshSlot(int32_t list_index, int32_t flip);
+int32_t NGGetSwappedSlotPairCount();
+void NGGetSwappedSlotPair(int32_t index, uint16_t *slot_a, uint16_t *slot_b);
+void NGResetSwappedSlotPairs();
+
+// Action 92 (log 931): one mesh of a slot exchanged with its alternate (the
+// odd entry of its meshes[] pair), and the list of such exchanges TRNG keeps
+// for its savegame chunk 0x8045. See the block in trng_flipeffect.cpp.
+void NGSwapObjectMeshWithAlternate(int32_t slot, int32_t mesh);
+int32_t NGGetObjectMeshSwapCount();
+void NGGetObjectMeshSwap(int32_t index, uint16_t *slot, uint16_t *mesh);
+void NGResetObjectMeshSwaps();
+void NGRestoreObjectMeshSwap(uint16_t slot, uint16_t mesh);
+void NGObjectMeshSwapsAfterLoad();
+
+// Flipeffects 413 / 414 / 416 (meshes copied between slots) and 419 - 421 (one mesh of
+// Lara exchanged; TRNG's chunk 0x804F), TRNG 1.3.1.0 only (log 1247).
+void NGCopySlotMeshes(int32_t from_slot, int32_t to_slot, int32_t flip);
+void NGResetSingleMeshSwaps();
+int32_t NGGetSingleMeshSwapCount();
+void NGGetSingleMeshSwap(int32_t index, uint16_t out[4]);
+void NGRestoreSingleMeshSwap(const uint16_t words[4], bool run);
+void NGDebugPrintMeshTable(const char* when);
+
+// Flipeffects 174-178 (the stop halves) and 179.
+void NGStopStaticRotationsForStatic(uint16_t static_id);
+void NGStopStaticRotationsInRoom(int32_t room_number);
+void NGStopItemRotationsInRoom(int32_t room_number);
+void NGStopStaticMotion(uint16_t static_id);
+void NGStopItemMotionsInRoom(int32_t room_number);
+void NGStopStaticMovementsInRoom(int32_t room_number);
+
+// Flipeffects 211 / 212 / 213: TRNG's free-hands record (progressive action 42, log 999).
+struct NGFreeHandsState {
+	int32_t until_anim;          // the animation part: free hands while Lara plays it; -1 none
+	int32_t frames;              // the time part: > 0 frames left, -1 no time limit, 0 none
+	int16_t gun_status;          // the fields to put back
+	int16_t gun_type;
+	int16_t request_gun_type;
+	uint8_t flags;               // Lara's flag byte (exe 0x80DF04) without the burn bit
+	bool full;                   // false: a pre-999 save knew gun_status only
+};
+void NGSetTemporaryFreeHands(int32_t seconds);                    // 212 (0 = no time limit)
+void NGSetTemporaryFreeHandsUntilAnimation(int32_t animation);   // 211
+void NGRemoveFreeHands();                                         // 213
+void NGUpdateTemporaryFreeHands();
+bool NGGetFreeHandsState(NGFreeHandsState *out);
+void NGRestoreFreeHandsState(const NGFreeHandsState &state);
+void NGRestoreFreeHandsFromTRNGRecord(uint16_t anim_word, uint16_t frames_word, uint16_t gun_status, uint32_t gun_words, uint32_t flag_word);
+void NGResetTemporaryFreeHands();
+int32_t NGGetActiveItemRotationCount();
+bool NGGetActiveItemRotation(int32_t index, uint16_t *out_record, int32_t *out_remaining_h, int32_t *out_remaining_v);
+void NGRestoreItemRotation(uint16_t record_id, int32_t remaining_h, int32_t remaining_v);
+void NGResetStaticRotations();
+
+// Savegame support (T4Plus chunk 0x843D) - a static left rotating by a trigger
+// the player has already passed must still be rotating after a reload, and one
+// part-way through a finite rotation must resume, not restart.
+int32_t NGGetActiveStaticRotationCount();
+bool NGGetActiveStaticRotation(int32_t index, uint16_t *out_record, int32_t *out_remaining);
+void NGRestoreStaticRotation(uint16_t record, int32_t remaining);
+
+// Flipeffect 191 - "Statics. Colour. Change colour of static using <&>
+// PARAM_COLOR_ITEM data". A room static's colour IS its MESH_INFO::shade, which
+// the renderer unpacks as 5:5:5 RGB, so COLTYPE_SET_COLOR is a single write and
+// needs no slot. Only the animated types (COLTYPE_SET_PULSE, SHADE_COLORS) take
+// a slot and need the per-frame update.
+void NGStartStaticColor(uint16_t record_id);
+void NGUpdateStaticColors();
+void NGResetStaticColors();
+
+// Savegame support (T4Plus chunk 0x8444) - only the ANIMATED colour types need
+// it. A one-shot SET_COLOR is already covered by the STATICS chunk, which saves
+// the static's own shade word.
+int32_t NGGetActiveStaticColorCount();
+bool NGGetActiveStaticColor(int32_t index, uint16_t *out_record, int32_t *out_phase);
+void NGRestoreStaticColor(uint16_t record, int32_t phase);
+
+// Flipeffects 195/196/198 - the distance-fog ramp and pulse family. 194 ("Set
+// <&>Start Distance Fog value") was already implemented and defines the unit:
+// LevelFogStart = BLOCK_SIZE * (120 - value), so a LARGER <&> means fog that
+// starts CLOSER to the camera, and <&> 0 pushes it out to 120 blocks, i.e. off.
+//
+//   195: change the start fog distance to <&> over (E) seconds  (a one-way ramp)
+//   196: pulse it from the current value to <&> over (E) seconds (back and forth
+//        until stopped)
+//   198: stop the pulse and set a new <&> distance
+//
+// Movement At The Monastery uses 196 once (group 113: to 118 over 4 seconds -
+// fog closing right in) and 198 three times with <&> 0, i.e. clear the fog.
+// 197 ("Enable/Disable all fog") is NGSetAllFogEnabled (trng_weather.cpp).
+void NGSetFogDistanceRamp(uint8_t target_value, uint8_t seconds, bool pulse);
+void NGStopFogPulse(uint8_t new_value);
+void NGUpdateFogPulse();
+void NGResetFogPulse();
+
+// The TRNG flipeffect dispatcher. Exposed for T4P_DEBUG_FORCE_FLIPEFFECT, which
+// fires one through the real path when its trigger cannot be reached in play.
+extern int32_t NGPerformTRNGFlipEffect(uint16_t flip_number, int16_t full_timer, uint32_t flags);
+struct MESH_INFO;
+extern void NGShatterStatic(MESH_INFO *mesh, int32_t room_number);   // flipeffect 160 for a static already found
+extern int32_t NGRechargeUnits(uint16_t value, uint16_t maximum);
+// Flipeffect 83, and the start of a CutScene= level.
+extern void NGTakeWeaponsFromLarasHands();
+
+// NG action 47 / flipeffect 147: cancel every in-flight record targeting the item (see trng_flipeffect.cpp).
+extern int32_t NGDisableContinuousActionsOnItem(int32_t item_index);

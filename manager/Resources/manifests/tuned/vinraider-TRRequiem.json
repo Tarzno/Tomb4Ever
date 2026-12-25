@@ -1,0 +1,19 @@
+{
+    "global_info":{
+        "manifest_compatibility_version":1,
+        "game_name":"Tomb Raider Requiem",
+        "authors":"vinraider",
+        "release_date":"22/12/2016",
+        "game_user_dir_name":"vinraider-TRRequiem",
+        "trng_version_major":1,
+        "trng_version_minor":2,
+        "trng_version_maintainence":2,
+        "trng_version_build":7,
+        "trng_version_is_plus":true
+    },
+    "global_level_info":{
+        "font_info":{
+            "narration_classic_font":1
+        }
+    }
+}

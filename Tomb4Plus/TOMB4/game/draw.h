@@ -14,7 +14,7 @@ void gar_RotYXZsuperpack_I(int16_t** pprot1, int16_t** pprot2, int32_t skip);
 void gar_RotYXZsuperpack(int16_t** pprot, int32_t skip);
 void phd_PutPolygons_I(int16_t* ptr, int32_t clip);
 void mInterpolateMatrix();
-void mInterpolateArmMatrix(float* mx);
+void mInterpolateArmMatrix(float* mx, const int32_t* imx);
 void S_InsertRoom(int16_t room_number);
 void CalculateObjectLighting(ITEM_INFO* item, int16_t* frame);
 void CalculateObjectLightingLara();
@@ -35,12 +35,15 @@ void mRotBoundingBoxNoPersp(int16_t* bounds, int16_t* rotatedBounds);
 void calc_animating_item_clip_window(ITEM_INFO* item, int16_t* bounds);
 
 extern STATIC_INFO static_objects[];
+extern bool static_object_loaded[];
 
 extern int32_t IM_rate;
 extern int32_t IM_frac;
 
 extern float* mIMptr;
 extern float mIMstack[indices_count * 64];
+extern int32_t* iIMptr;
+extern int32_t iIMstack[indices_count * 64];
 
 extern int32_t current_room;
 extern int16_t no_rotation[12];
@@ -54,3 +57,5 @@ extern uint16_t LightningRGB[3];
 extern uint16_t LightningRGBs[3];
 extern int16_t LightningCount;
 extern int16_t dLightningRand;
+void T4PFarPlaneTrace(int32_t kind, float z, bool culled);
+bool T4PNearOnScreen(float x, float y, float z);   // T4P_DEBUG_FAR_PLANE (log 966)

@@ -8,12 +8,15 @@
 #include "../../game/control.h"
 #include "t4plus_objects.h"
 
+// Lara holds a weapon she no longer carries: put it away. "Carried" is the
+// PRESENT bit - TRNG's inventory routine takes a weapon by clearing that bit
+// alone and leaves the ammunition-type and lasersight bits (log 758).
 void T4PlusSetValidLaraGunType() {
 	bool clear_current_weapon = false;
 
 	switch (lara.gun_type) {
 		case WEAPON_PISTOLS:
-			if (!lara.pistols_type_carried) {
+			if (!(lara.pistols_type_carried & W_PRESENT)) {
 				lara.last_gun_type = lara.request_gun_type = lara.gun_type = WEAPON_NONE;
 				if (lara.holster == T4PlusGetLaraHolstersPistolsSlotID()) {
 					lara.holster = T4PlusGetLaraHolstersSlotID();
@@ -23,7 +26,7 @@ void T4PlusSetValidLaraGunType() {
 			}
 			break;
 		case WEAPON_REVOLVER:
-			if (!lara.sixshooter_type_carried) {
+			if (!(lara.sixshooter_type_carried & W_PRESENT)) {
 				lara.last_gun_type = lara.request_gun_type = lara.gun_type = WEAPON_NONE;
 				lara.weapon_item = NO_ITEM;
 				if (lara.holster == T4PlusGetLaraHolstersRevolverSlotID()) {
@@ -34,7 +37,7 @@ void T4PlusSetValidLaraGunType() {
 			}
 			break;
 		case WEAPON_UZI:
-			if (!lara.uzis_type_carried) {
+			if (!(lara.uzis_type_carried & W_PRESENT)) {
 				lara.last_gun_type = lara.request_gun_type = lara.gun_type = WEAPON_NONE;
 				if (lara.holster == T4PlusGetLaraHolstersUzisSlotID()) {
 					lara.holster = T4PlusGetLaraHolstersSlotID();
@@ -44,7 +47,7 @@ void T4PlusSetValidLaraGunType() {
 			}
 			break;
 		case WEAPON_SHOTGUN:
-			if (!lara.shotgun_type_carried) {
+			if (!(lara.shotgun_type_carried & W_PRESENT)) {
 				lara.last_gun_type = lara.request_gun_type = lara.gun_type = WEAPON_NONE;
 				if (lara.back_gun == T4PlusGetShotgunAnimSlotID()) {
 					lara.back_gun = 0;
@@ -54,7 +57,7 @@ void T4PlusSetValidLaraGunType() {
 			}
 			break;
 		case WEAPON_GRENADE:
-			if (!lara.grenade_type_carried) {
+			if (!(lara.grenade_type_carried & W_PRESENT)) {
 				lara.last_gun_type = lara.request_gun_type = lara.gun_type = WEAPON_NONE;
 				if (lara.back_gun == T4PlusGetGrenadeGunAnimSlotID()) {
 					lara.back_gun = 0;
@@ -64,7 +67,7 @@ void T4PlusSetValidLaraGunType() {
 			}
 			break;
 		case WEAPON_CROSSBOW:
-			if (!lara.crossbow_type_carried) {
+			if (!(lara.crossbow_type_carried & W_PRESENT)) {
 				lara.last_gun_type = lara.request_gun_type = lara.gun_type = WEAPON_NONE;
 				if (lara.back_gun == T4PlusGetCrossbowAnimSlotID()) {
 					lara.back_gun = 0;
@@ -187,12 +190,44 @@ int32_t T4PlusGetInventoryCount(int16_t object_number) {
 	else if (object_number == EXAMINE3)
 		return lara.examine3;
 	else
-		Log(0, "T4PlusGetInventoryCount: unimplemented inventory item type!");
+		Log(0, "T4PlusGetInventoryCount: unimplemented inventory item type (object slot %d)!", (int32_t)object_number);
 
 	return 0;
 }
 
+// A waterskin slot is ONE FILL LEVEL of its skin (`level` 1 = empty, 4 / 6 =
+// full), as the getter above reads it and as the stock pickup writes it
+// (DEL_picked_up_object: WATERSKIN1_EMPTY -> 1). Until log 985 the setter
+// stored the count itself as the fill, so "one WATERSKIN1_3" gave Lara an EMPTY
+// small skin and "none" took away whichever skin she held. Now a count above 0
+// puts the skin at this level (Lara holds one skin of each size, so it replaces
+// the one she had) and 0 takes it away only while it is at this level: a skin
+// at another level is another item, which this call does not name. TRNG's own
+// routine (trng_inventory.cpp, the DLL's) takes the skin at any level; it serves
+// the TRNG games and is not this one. No installed game reaches this branch:
+// FURR has its own SET_WATERSKIN1/2 and no manifest names a waterskin.
+static void T4PlusSetWaterskinCount(uint8_t *field, int32_t level, int32_t count) {
+	if (count > 0)
+		*field = (uint8_t)level;
+	else if (*field == level)
+		*field = 0;
+}
+
 void T4PlusSetInventoryCount(int16_t object_number, int32_t count, bool update_weapon_state) {
+	// T4P_DEBUG_INVENTORY_TRACE - one line per grant/removal, naming the object
+	// SLOT and the new count. This is the general form of the pistol trace below;
+	// it is what turns "the level gave Lara something" into "the level gave Lara
+	// slot 253", which is the question every inventory-id bug has come down to.
+	if (T4P_GETENV("T4P_DEBUG_INVENTORY_TRACE")) {
+		fprintf(stderr, "INVSET: slot=%d count=%d gc=%u\n",
+		        (int32_t)object_number, count, (uint32_t)GlobalCounter);
+		fflush(stderr);
+	}
+	if (T4P_GETENV("T4P_DEBUG_PISTOL_TRACE") && (object_number == PISTOLS_ITEM || object_number == PISTOLS_AMMO_ITEM)) {
+		fprintf(stderr, "PISTOL_TRACE: T4PlusSetInventoryCount(object=%d, count=%d) gc=%u\n",
+		        object_number, count, (uint32_t)GlobalCounter);
+		fflush(stderr);
+	}
 	if (object_number >= PUZZLE_ITEM1_COMBO1 && object_number <= PUZZLE_ITEM8_COMBO2) {
 		if (count)
 			lara.puzzleitemscombo |= (1 << (object_number - PUZZLE_ITEM1_COMBO1));
@@ -227,8 +262,23 @@ void T4PlusSetInventoryCount(int16_t object_number, int32_t count, bool update_w
 			lara.questitems &= ~(1 << (object_number - QUEST_ITEM1));
 	} else if (object_number == CROWBAR_ITEM)
 		lara.crowbar = count;
-	else if (object_number == PISTOLS_ITEM)
+	else if (object_number == PISTOLS_ITEM) {
 		lara.pistols_type_carried = count;
+
+		// Pistols never run dry once Lara owns them - the real floor pickup
+		// (DEL_picked_up_object's PISTOLS_ITEM case, newinv.cpp) always pairs
+		// granting the weapon with resetting ammo to -1 (unlimited), every
+		// time, unconditionally. Without the same pairing here, a grant of
+		// pistols through this routine instead of a floor pickup leaves
+		// whatever ammo carried forward from an earlier level in place - which
+		// can be 0 (log 435). (In log 435 the TRNG inventory flipeffects 47-50
+		// and Equipment= came here; since logs 758 / 759 they go through TRNG's
+		// own routine, trng_inventory.cpp. The callers left are a manifest's
+		// equipment entry, FURR and T4P_DEBUG_GRANT_SLOT - log 985.)
+		if (count) {
+			lara.num_pistols_ammo = -1;
+		}
+	}
 	else if (object_number == PISTOLS_AMMO_ITEM)
 		lara.num_pistols_ammo = count;
 	else if (object_number == SHOTGUN_ITEM)
@@ -273,47 +323,32 @@ void T4PlusSetInventoryCount(int16_t object_number, int32_t count, bool update_w
 		lara.lasersight = count > 0 ? 1 : 0;
 	} else if (object_number == BINOCULARS_ITEM) {
 		lara.binoculars = count > 0 ? 1 : 0;
-	// TODO: check waterskin behaviour
-	} else if (object_number == WATERSKIN1_EMPTY)
-		lara.small_water_skin = count;
-	else if (object_number == WATERSKIN1_1)
-		lara.small_water_skin = count;
-	else if (object_number == WATERSKIN1_2)
-		lara.small_water_skin = count;
-	else if (object_number == WATERSKIN1_3)
-		lara.small_water_skin = count;
-	else if (object_number == WATERSKIN2_EMPTY)
-		lara.big_water_skin = count;
-	else if (object_number == WATERSKIN2_1)
-		lara.big_water_skin = count;
-	else if (object_number == WATERSKIN2_2)
-		lara.big_water_skin = count;
-	else if (object_number == WATERSKIN2_3)
-		lara.big_water_skin = count;
-	else if (object_number == WATERSKIN2_4)
-		lara.big_water_skin = count;
-	else if (object_number == WATERSKIN2_5)
-		lara.big_water_skin = count;
-	else if (object_number == EXAMINE1)
+	} else if (object_number >= WATERSKIN1_EMPTY && object_number <= WATERSKIN1_3) {
+		T4PlusSetWaterskinCount(&lara.small_water_skin, object_number - WATERSKIN1_EMPTY + 1, count);
+	} else if (object_number >= WATERSKIN2_EMPTY && object_number <= WATERSKIN2_5) {
+		T4PlusSetWaterskinCount(&lara.big_water_skin, object_number - WATERSKIN2_EMPTY + 1, count);
+	} else if (object_number == EXAMINE1)
 		lara.examine1 = count;
 	else if (object_number == EXAMINE2)
 		lara.examine2 = count;
 	else if (object_number == EXAMINE3)
 		lara.examine3 = count;
 	else
-		Log(0, "T4PlusSetInventoryCount: unimplemented inventory item type!");
+		Log(0, "T4PlusSetInventoryCount: unimplemented inventory item type (object slot %d, count %d)!", (int32_t)object_number, count);
 
 	if (update_weapon_state)
 		T4PlusSetValidLaraGunType();
 }
 
-void T4ShowObjectPickup(int32_t object_number, int16_t displayable_lifetime) {
+void T4ShowObjectPickup(int32_t object_number, int16_t displayable_lifetime, bool show_name, int16_t inv_index) {
 	for (int32_t i = 0; i < MAX_PICKUP_DISPLAYABLE_COUNT; i++) {
 		DISPLAYPU *pu = &pickups[i];
 
 		if (pu->life < 0) {
 			pu->life = displayable_lifetime;
 			pu->object_number = object_number;
+			pu->show_name = show_name;
+			pu->inv_index = inv_index;
 			break;
 		}
 	}

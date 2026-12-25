@@ -57,12 +57,12 @@ void Fade();
 #define MAX_GUNSHELLS 24
 #define MAX_DRIPS 32
 #define MAX_SMOKE_SPARKS 32
-#define MAX_BUBBLES 40
+#define MAX_BUBBLES 256	// the array; the count in use is NGFlepExePatches()->max_bubbles (40 in stock)
 #define MAX_SHOCKWAVES 16
 #define MAX_FIRE_SPARKS 20
 #define MAX_BLOOD 32
 #define MAX_GUN_FLASHES 4
-#define MAX_FIRES 32
+#define MAX_FIRES 127   // the array; the limit in force is FireLimit() (32 stock, 127 under TRNG and in AoD Redux / Himalayan)
 
 #define TSV_BUFFER_SIZE 16384
 

@@ -24,6 +24,9 @@ void SetFade(int32_t start, int32_t end);
 void DrawLaserSightSprite();
 void DrawSprite(int32_t x, int32_t y, int32_t slot, int32_t col, int32_t size, int32_t z);
 void ShowTitle();
+void ResetTitleLogoFade();
+void DrawDeferredTitleLogo();
+bool TitleLogoIsDeferred();
 void SetUpLensFlare(int32_t x, int32_t y, int32_t z, GAME_VECTOR* lfobj);
 void InitTarget_2();
 void InitBinoculars();
@@ -44,3 +47,4 @@ void DrawLightning();
 
 extern MESH_DATA* targetMeshP;
 extern int32_t DoFade;
+bool ScreenIsFadedOut();   // SetFade's fade to black has ended

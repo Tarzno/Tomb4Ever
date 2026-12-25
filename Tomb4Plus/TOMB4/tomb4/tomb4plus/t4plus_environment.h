@@ -7,6 +7,6 @@ enum T4PColdBreath {
 };
 
 extern bool T4PlusIsRoomSwamp(ROOM_INFO *r);
-extern bool T4PlusIsRoomCold(ROOM_INFO *r);
-extern bool T4PlusIsRoomDamage(ROOM_INFO *r);
+// Whether this level can have a swamp room at all: every TRNG level, and a game whose mod config names a flag (log 1058).
+extern bool T4PlusLevelHasSwamps();
 extern bool T4PlusDoesRoomCauseColdBreath(ROOM_INFO* r);

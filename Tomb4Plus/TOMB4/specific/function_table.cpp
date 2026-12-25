@@ -5,6 +5,8 @@
 #include "polyinsert.h"
 #include "3dmath.h"
 #include "winmain.h"
+#include "gamemain.h"
+#include <SDL.h>
 #include "bgfx.h"
 #include "../game/gameflow.h"
 #include "../tomb4/tomb4plus/t4plus_weather.h"
@@ -88,7 +90,10 @@ int32_t HWBeginScene() {
 
 	App.dx.InScene = 1;
 	App.dx.DoneBlit = 0;
-	while (App.dx.WaitAtBeginScene) {};
+	// The window has lost the focus and the game waits. Until log 1297 this read the flag as fast as it could - a core
+	// at full load for as long as the player was elsewhere - and a game told to end meanwhile never did.
+	while (App.dx.WaitAtBeginScene && !MainThread.ended)
+		SDL_Delay(2);
 	StartBGFXFrame();
 	return 1;
 }

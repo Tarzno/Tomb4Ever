@@ -70,7 +70,10 @@ int32_t T4PlusGetIDForItemInfo(ITEM_INFO *item) {
 }
 
 ITEM_INFO *T4PlusGetItemInfoForID(int32_t item_id) {
-	if (item_id < ITEM_COUNT) {
+	// The lower bound was missing until the 2026-11-13 code review: NO_ITEM (-1),
+	// which is what an unresolved NGLE id becomes, came back as &items[-1] - a
+	// non-null pointer that sailed through every `if (item)` guard.
+	if (item_id >= 0 && item_id < ITEM_COUNT) {
 		return &items[item_id];
 	}
 

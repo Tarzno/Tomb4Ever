@@ -1,5 +1,6 @@
 #include "../../../tomb4/pch.h"
 #include "bike.h"
+#include "../../trng/trng_vehicle_collision.h"
 #include "jeep.h"
 #include "../../../specific/function_stubs.h"
 #include "../../../specific/specificfx.h"
@@ -23,12 +24,18 @@
 #include "../../debris.h"
 #include "../../lara.h"
 #include "../../../specific/input.h"
+#include "../../trng/trng_akyvmix.h"
+#include "../../trng/trng.h"
 #include "../../newinv.h"
 #include "../../savegame.h"
 #include "../../gameflow.h"
 #include "../../../tomb4/mod_config.h"
+#include "../../trng/trng_script_parser.h"   // ng_script_is_trng
 #include "../../../tomb4/tomb4plus/t4plus_objects.h"
 #include "../../../specific/file.h"
+#include "../../trng/trng_flep_patches.h"
+#include "../../box.h"
+#include "../../trng/trng_flep_patches.h"
 
 static ITEM_INFO* GlobalBikeItem;
 static int32_t bikefspeed = 0;
@@ -57,9 +64,62 @@ void InitialiseBike(int16_t item_number) {
 	GlobalBikeItem = item;
 }
 
+// Which vehicle's speedometer is on screen.
+//
+// Stock tomb4 (0x463DB0 for the bike, 0x4665C0 for the jeep) asks one thing:
+// is Lara riding ANYTHING. So every bike and every jeep being drawn puts its own
+// dial in the corner while she rides - the bike's on top of the jeep's when both
+// are in view. TRNG replaces the first test of both routines (numeric patches
+// 0x99 and 0x98, "patch per controllare che veicolo sia proprio moto" / "per
+// verifica veicolo effettivo"; installed at run time, always), and the two
+// generations of the DLL do it differently:
+//
+//   1.2.2.6 (0x100a42fd / 0x100a4310), 1.2.2.7 (0x100c0d46 / 0x100c0d59): by the
+//   slot of the vehicle Lara RIDES (helper 0x100b993f: items[lara.vehicle]
+//   .object_number, 0xFFFF on foot). Jeep: that slot is JEEP -> dial, else
+//   nothing. Bike: that slot is MOTORBIKE -> dial and beam, else the beam only.
+//
+//   1.3.0.7 (0x100d68d6 / 0x100d68ec): by the slot of the item being DRAWN.
+//   Jeep: the item is a JEEP -> dial, and that is the whole test - "is Lara
+//   riding" is gone, so a parked jeep in view shows its dial. Bike: the item is
+//   not a MOTORBIKE -> the beam only; it is one and Lara is on foot -> nothing,
+//   not even the beam; it is one and she rides -> dial and beam.
+//   The jeep half is an ERROR of that build, corrected here: a dial needs Lara on a
+//   vehicle (log 1017). Paolone's next one, 1.3.1.0, has the missing test in patch
+//   0x98, and a frame of the original shows none: Challenge of the Highpriest opens
+//   on a parked jeep, and the port had its gauge on screen from the first second.
+//
+// The slots are the DLL's literals (31 and 32), not the manifest's. No build
+// between 1.2.2.7 and 1.3.0.7 is installed; the line is drawn at 1.3.0.0.
+// T4P_DEBUG_STOCK_VEHICLE_EXTRAS=1 draws the stock way for an A/B. Log 762.
+enum { VEHICLE_EXTRAS_STOCK, VEHICLE_EXTRAS_TRNG_BY_RIDDEN_SLOT, VEHICLE_EXTRAS_TRNG_BY_DRAWN_SLOT };
+
+static int32_t VehicleExtrasRule() {
+	if (!ng_script_is_trng || T4P_GETENV("T4P_DEBUG_STOCK_VEHICLE_EXTRAS"))
+		return VEHICLE_EXTRAS_STOCK;
+	return is_mod_trng_version_equal_or_greater_than_target(1, 3, 0, 0) ? VEHICLE_EXTRAS_TRNG_BY_DRAWN_SLOT
+	                                                                    : VEHICLE_EXTRAS_TRNG_BY_RIDDEN_SLOT;
+}
+
+bool VehicleSpeedoIsDrawn(ITEM_INFO* item, int32_t vehicle_slot) {
+	const bool riding = lara.vehicle != NO_ITEM;
+	switch (VehicleExtrasRule()) {
+	case VEHICLE_EXTRAS_TRNG_BY_RIDDEN_SLOT:
+		return riding && items[lara.vehicle].object_number == vehicle_slot;
+	case VEHICLE_EXTRAS_TRNG_BY_DRAWN_SLOT:
+		return item->object_number == vehicle_slot && riding;
+	default:
+		return riding;
+	}
+}
+
 void DrawBikeExtras(ITEM_INFO* item) {
-	if (lara.vehicle != NO_ITEM)
+	if (VehicleSpeedoIsDrawn(item, MOTORBIKE))
 		DrawBikeSpeedo(phd_winwidth - QUARTER_CLICK_SIZE, phd_winheight - (QUARTER_CLICK_SIZE / 4), ((BIKEINFO*)item->data)->velocity, 0x8000, 0xC000, 32, 0);
+
+	// 1.3.0.7: a MOTORBIKE item with Lara on foot returns before the beam.
+	if (VehicleExtrasRule() == VEHICLE_EXTRAS_TRNG_BY_DRAWN_SLOT && item->object_number == MOTORBIKE && lara.vehicle == NO_ITEM)
+		return;
 
 	MOD_LEVEL_MISC_INFO* misc_info = get_game_mod_level_misc_info(gfCurrentLevel);
 	if (!misc_info->disable_motorbike_headlights)
@@ -71,6 +131,11 @@ void TriggerBikeBeam(ITEM_INFO* item) {
 	PHD_VECTOR s;
 	PHD_VECTOR d;
 	int32_t intensity;
+
+	// TRNG's patch 0xEE at the head of this routine (exe 0x4639F0): no beam
+	// for a MOTORBIKE (slot 31) whose OCB has bit 1.
+	if (ng_script_is_trng && item->object_number == MOTORBIKE && (item->trigger_flags & 1))
+		return;
 
 	bike = (BIKEINFO*)item->data;
 	s.x = 0;
@@ -147,6 +212,11 @@ void DrawBikeBeam(ITEM_INFO* item) {
 
 	bike = (BIKEINFO*)item->data;
 
+	// TRNG's patch 0xEF at the head of this routine (exe 0x463BD0): an item
+	// whose OCB has bit 1 gets no cone - the motorbike's "no headlight".
+	if (ng_script_is_trng && (item->trigger_flags & 1))
+		return;
+
 	if (!bike->light_intensity)
 		return;
 
@@ -158,6 +228,10 @@ void DrawBikeBeam(ITEM_INFO* item) {
 
 	if (bounds) {
 		CalculateObjectLighting(item, frm[0]);
+		// FLEP's vertex shader subject (0x463C4B / 0x463CCE, log 898): the slot,
+		// and the loop's count from 0 - so the beam, mesh 3, is the patch's
+		// mesh 2.
+		NGFlepVSSubject(item->object_number, -1);
 		bounds = 1;
 		obj = &objects[item->object_number];
 		meshpp = &meshes[obj->mesh_index];
@@ -173,6 +247,7 @@ void DrawBikeBeam(ITEM_INFO* item) {
 			gar_RotYXZsuperpack_I(&rot, &rot2, 0);
 
 			for (int32_t i = 0; i < obj->nmeshes - 1; i++) {
+				NGFlepVSSubject(item->object_number, i);
 				if (bone[0] & POP_BONE_FLAG)
 					phd_PopMatrix_I();
 
@@ -206,6 +281,7 @@ void DrawBikeBeam(ITEM_INFO* item) {
 			gar_RotYXZsuperpack(&rot, 0);
 
 			for (int32_t i = 0; i < obj->nmeshes - 1; i++) {
+				NGFlepVSSubject(item->object_number, i);
 				if (bone[0] & POP_BONE_FLAG)
 					phd_PopMatrix();
 
@@ -296,6 +372,10 @@ static void TriggerExhaustSmoke(int32_t x, int32_t y, int32_t z, int16_t angle, 
 	sptr->Size = sptr->dSize >> 1;
 }
 
+void T4PlusTriggerBikeExhaustSmoke(int32_t x, int32_t y, int32_t z, int16_t angle, int32_t velocity, int32_t thing) {
+	TriggerExhaustSmoke(x, y, z, angle, velocity, thing);
+}
+
 static int32_t CanGetOff(int16_t num) {	//always called with num = 1
 	ITEM_INFO* item;
 	FLOOR_INFO* floor;
@@ -324,7 +404,11 @@ static int32_t CanGetOff(int16_t num) {	//always called with num = 1
 
 	x = item->pos.x_pos + (HALF_CLICK_SIZE * phd_sin(yrot) >> W2V_SHIFT);
 	y = item->pos.y_pos;
-	z = item->pos.z_pos + (HALF_CLICK_SIZE * phd_sin(yrot) >> W2V_SHIFT);
+	// phd_cos, not phd_sin: this probe is meant to sit half a click to the
+	// bike's right, the same direction as the probe above. Using sin for both
+	// axes offsets it diagonally instead, so whether the dismount check passes
+	// depended on which way the bike happened to be facing.
+	z = item->pos.z_pos + (HALF_CLICK_SIZE * phd_cos(yrot) >> W2V_SHIFT);
 	floor = GetFloor(x, y, z, &room_number);
 	h = GetHeight(floor, x, y, z);
 
@@ -342,7 +426,30 @@ static int32_t CanGetOff(int16_t num) {	//always called with num = 1
 	return 1;
 }
 
+// T4P_DEBUG_BIKE - which of the several ways a vehicle can destroy itself fired?
+//
+// All of them look identical on screen (bang, Lara dead) and several are
+// reachable without the player doing anything wrong, so the useful question is
+// never "did it explode" but "which branch". Callers set this before calling
+// BikeExplode; the print below names the branch and dumps the state each
+// branch tests, so one run distinguishes them.
+const char *bike_explode_reason = "unknown";
+
 void BikeExplode(ITEM_INFO* item) {
+	if (T4P_GETENV("T4P_DEBUG_BIKE")) {
+		BIKEINFO *dbg_bike = (BIKEINFO *)item->data;
+		fprintf(stderr, "BIKE EXPLODE (%s): item=%d room=%d roomflags=%#06x underwater=%d "
+		        "y=%d floor=%d fallspeed=%d velocity=%d bike->flags=%#x lara_state=%d lara_hp=%d\n",
+		        bike_explode_reason, (int32_t)lara.vehicle, (int32_t)item->room_number,
+		        (uint32_t)room[item->room_number].flags,
+		        (room[item->room_number].flags & ROOM_UNDERWATER) ? 1 : 0,
+		        item->pos.y_pos, item->floor, (int32_t)item->fallspeed,
+		        dbg_bike ? (int32_t)dbg_bike->velocity : -1,
+		        dbg_bike ? (uint32_t)dbg_bike->flags : 0u,
+		        (int32_t)lara_item->current_anim_state, (int32_t)lara_item->hit_points);
+		fflush(stderr);
+	}
+
 	if (room[item->room_number].flags & ROOM_UNDERWATER)
 		TriggerUnderwaterExplosion(item, 1);
 	else {
@@ -352,11 +459,22 @@ void BikeExplode(ITEM_INFO* item) {
 			TriggerExplosionSparks(item->pos.x_pos, item->pos.y_pos, item->pos.z_pos, 3, -1, 0, item->room_number);
 	}
 
-	ExplodingDeath2(lara.vehicle, -2, CLICK_SIZE);
-	KillItem(lara.vehicle);
+	// The exe names the bike as lara.vehicle here (0x464A40 on); the item it
+	// was handed is the same one while Lara rides, and stays a real item when
+	// something cleared lara.vehicle earlier in the frame (log 774).
+	const int16_t bike_number = (int16_t)(item - items);
+	ExplodingDeath2(bike_number, -2, CLICK_SIZE);
+	KillItem(bike_number);
 	item->status = ITEM_DEACTIVATED;
 	SoundEffect(SFX_EXPLOSION1, 0, SFX_DEFAULT);
 	SoundEffect(SFX_EXPLOSION2, 0, SFX_DEFAULT);
+
+	// A hand patch (log 784, Quest of Gold 0x466DF7): `CreatureDie(0, 1)`. Item 0
+	// is Lara in the one level of that game with a motorbike, so she bursts
+	// into her meshes with the bike; the number is the patch's, not "Lara".
+	if (NGFlepExePatches()->bike_explode_kills_item0)
+		CreatureDie(0, true);
+
 	lara.vehicle = NO_ITEM;
 }
 
@@ -518,9 +636,12 @@ void AnimateBike(ITEM_INFO* item, int32_t hitWall, int32_t killed) {
 		}
 	}
 
-	if (room[item->room_number].flags & ROOM_UNDERWATER) {
+	// The stock water explosion, TRNG's swamp widening and FLEP's depth
+	// limit - see NGVehicleExplodesInWater (log 788).
+	if (NGVehicleExplodesInWater(item, false)) {
 		lara_item->goal_anim_state = 20;
 		lara_item->hit_points = 0;
+		bike_explode_reason = "the vehicle's room is water deeper than the game allows";
 		BikeExplode(item);
 	}
 }
@@ -563,6 +684,10 @@ int32_t TestHeight(ITEM_INFO* item, int32_t z, int32_t x, PHD_VECTOR* pos) {
 		return NO_HEIGHT;
 
 	h = GetHeight(floor, pos->x, pos->y, pos->z);
+
+	// The jeep of The Jerusalem Project, a camel (0x466FCC -> 0xC49C00, log 1300): a drop of two clicks is a wall.
+	if (NGFlepExePatches()->trep_test_height_drop && item->object_number == JEEP && h - pos->y >= 512)
+		return NO_HEIGHT;
 
 	if (pos->y > h)
 		pos->y = h;
@@ -681,6 +806,18 @@ void BikeCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll) {
 	}
 
 	if (GetOnBike(item_number, coll)) {
+		if (T4P_GETENV("T4P_DEBUG_BIKE")) {
+			fprintf(stderr, "BIKE MOUNT: item=%d obj=%d room=%d roomflags=%#06x underwater=%d "
+			        "bike=(%d,%d,%d) lara=(%d,%d,%d) chosen_inv_item=%d\n",
+			        (int32_t)item_number, (int32_t)item->object_number, (int32_t)item->room_number,
+			        (uint32_t)room[item->room_number].flags,
+			        (room[item->room_number].flags & ROOM_UNDERWATER) ? 1 : 0,
+			        item->pos.x_pos, item->pos.y_pos, item->pos.z_pos,
+			        l->pos.x_pos, l->pos.y_pos, l->pos.z_pos,
+			        (int32_t)GLOBAL_inventoryitemchosen);
+			fflush(stderr);
+		}
+
 		lara.vehicle = item_number;
 
 		if (lara.gun_type == WEAPON_FLARE) {
@@ -738,13 +875,16 @@ int32_t BikeBaddieCollision(ITEM_INFO* bike) {
 	broomies[0] = bike->room_number;
 	doors = room[bike->room_number].door;
 
-	for (int32_t i = *doors++; i > 0; i--, doors += 16) {
+	// NULL for a portal-less room - see JeepBaddieCollision.
+	for (int32_t i = doors ? *doors++ : 0; i > 0; i--, doors += 16) {
 		for (j = 0; j < room_count; j++) {
 			if (broomies[j] == *doors)
 				break;
 		}
 
-		if (j == room_count) {
+		// 22 entries, and the exe counts nothing; no installed room has more
+		// than 16 neighbours. A room with more leaves the rest out (log 774).
+		if (j == room_count && room_count < (int16_t)(sizeof(broomies) / sizeof(broomies[0]))) {
 			broomies[room_count] = *doors;
 			room_count++;
 		}
@@ -757,7 +897,9 @@ int32_t BikeBaddieCollision(ITEM_INFO* bike) {
 			if (item->collidable && item->status != ITEM_INVISIBLE && item != lara_item && item != bike) {
 				obj = &objects[item->object_number];
 
-				if (obj->collision && obj->intelligent) {
+				// TRNG's patch 0x12E (exe 0x4653D9): a creature its table gives more than KILL
+				// is left to NGCollBikeFinale (log 1067).
+				if (obj->collision && obj->intelligent && NGBikeMayRunOver(item->object_number)) {
 					dx = bike->pos.x_pos - item->pos.x_pos;
 					dy = bike->pos.y_pos - item->pos.y_pos;
 					dz = bike->pos.z_pos - item->pos.z_pos;
@@ -807,13 +949,16 @@ void BikeCollideStaticObjects(int32_t x, int32_t y, int32_t z, int16_t room_numb
 	broomies[0] = room_number;
 	doors = room[room_number].door;
 
-	for (int32_t i = *doors++; i > 0; i--, doors += 16) {
+	// NULL for a portal-less room - see JeepBaddieCollision.
+	for (int32_t i = doors ? *doors++ : 0; i > 0; i--, doors += 16) {
 		for (j = 0; j < room_count; j++) {
 			if (broomies[j] == *doors)
 				break;
 		}
 
-		if (j == room_count) {
+		// 22 entries, and the exe counts nothing; no installed room has more
+		// than 16 neighbours. A room with more leaves the rest out (log 774).
+		if (j == room_count && room_count < (int16_t)(sizeof(broomies) / sizeof(broomies[0]))) {
 			broomies[room_count] = *doors;
 			room_count++;
 		}
@@ -829,7 +974,7 @@ void BikeCollideStaticObjects(int32_t x, int32_t y, int32_t z, int16_t room_numb
 
 			if (mesh->Flags & 1) {
 				MOD_LEVEL_STATIC_INFO* static_info = &get_game_mod_level_statics_info(gfCurrentLevel)->static_info[mesh->static_number];
-				if (static_info->large_objects_can_shatter) {
+				if (static_info->large_objects_can_shatter && NGShatterAllowsVehicle(mesh)) {
 					CollidedStaticBounds[2] = mesh->y + sinfo->y_maxc;
 					CollidedStaticBounds[3] = mesh->y + sinfo->y_minc;
 
@@ -1208,12 +1353,15 @@ int32_t BikeDynamics(ITEM_INFO* item) {
 	if (!bike->velocity)
 		shift2 = 0;
 
-	bike->rot_thing = int16_t((bike->rot_thing + shift2) >> 1);
+	bike->rot_thing = int16_t((bike->rot_thing + (int16_t)shift2) >> 1);
 
 	if (abs(bike->rot_thing) < 2)
 		bike->rot_thing = 0;
 
-	if (abs(bike->rot_thing) < 4)
+	// The exe tests the DIFFERENCE (0x464EB0: movsx/movsx/sub/abs, cmp 4), as
+	// JeepDynamics does; this read abs(rot_thing) and snapped the wall-scrape
+	// yaw to its target the moment the raw value fell under 4 (log 716).
+	if (abs(bike->rot_thing - bike->extra_rotation) < 4)
 		bike->extra_rotation = bike->rot_thing;
 	else
 		bike->extra_rotation += (bike->rot_thing - bike->extra_rotation) >> 2;
@@ -1243,6 +1391,17 @@ int32_t BikeDynamics(ITEM_INFO* item) {
 	return anim;
 }
 
+// Nobody drives it any more: it does not go on at the old speed when Lara next gets on (AkyVMix01 flipeffect 532, log 1310).
+void BikeStandStill(ITEM_INFO* item) {
+	BIKEINFO* bike = (BIKEINFO*)item->data;
+	if (bike) {
+		bike->velocity = 0;
+		bike->unused1 = 0;
+		bike->bike_turn = 0;
+		bike->extra_rotation = 0;
+	}
+}
+
 void BikeControl(int16_t item_number) {
 	ITEM_INFO* item;
 	BIKEINFO* bike;
@@ -1254,17 +1413,46 @@ void BikeControl(int16_t item_number) {
 	int16_t room_number, wheelRot, xRot, zRot;
 	static uint8_t ExhaustSmokeVel;
 
+	// Both of these routines drive `items[lara.vehicle]` rather than the item
+	// they were called for. That is fine while Lara is aboard, but a parked
+	// vehicle that ends up in the active list for any reason would run this
+	// with lara.vehicle == NO_ITEM, indexing items[-1] and then writing
+	// through whatever `data` pointer it found there. Bail out instead: a
+	// vehicle nobody is riding must not move.
+	if (lara.vehicle == NO_ITEM || item_number != lara.vehicle) {
+		return;
+	}
+
 	driving = -1;
 	killed = 0;
 	pitch = 0;
 	item = &items[lara.vehicle];
 	bike = (BIKEINFO*)item->data;
+
+	// T4P_DEBUG_BIKE: one line per ridden frame. The explosion print alone is
+	// not enough - if the mount never happens, or Lara dies some other way,
+	// there is no explosion line and the absence looks like the same thing.
+	if (T4P_GETENV("T4P_DEBUG_BIKE")) {
+		static int32_t dbg_bike_frame = 0;
+		fprintf(stderr, "BIKE %3d: item=%d room=%d roomflags=%#06x underwater=%d pos=(%d,%d,%d) floor=%d "
+		        "fallspeed=%d velocity=%d bike->flags=%#x lara_state=%d lara_anim=%d lara_hp=%d\n",
+		        dbg_bike_frame++, (int32_t)lara.vehicle, (int32_t)item->room_number,
+		        (uint32_t)room[item->room_number].flags,
+		        (room[item->room_number].flags & ROOM_UNDERWATER) ? 1 : 0,
+		        item->pos.x_pos, item->pos.y_pos, item->pos.z_pos, item->floor,
+		        (int32_t)item->fallspeed, (int32_t)bike->velocity, (uint32_t)bike->flags,
+		        (int32_t)lara_item->current_anim_state, (int32_t)lara_item->anim_number,
+		        (int32_t)lara_item->hit_points);
+		fflush(stderr);
+	}
+
 	hitWall = BikeDynamics(item);
 
 	if (hitWall == -888) {	//hit the crocgod
 		ExplodingDeath2(lara.item_number, -1, CLICK_SIZE);
 		lara_item->hit_points = 0;
 		lara_item->flags |= IFL_INVISIBLE;
+		bike_explode_reason = "BikeDynamics returned -888 (hit the crocgod)";
 		BikeExplode(item);
 		return;
 	}
@@ -1281,6 +1469,13 @@ void BikeControl(int16_t item_number) {
 	h = GetHeight(floor, item->pos.x_pos, item->pos.y_pos, item->pos.z_pos);
 	TestTriggers(trigger_index, false, 0);
 	TestTriggers(trigger_index, true, 0);
+
+	// A trigger under the bike can take Lara off it (AkyVMix01's "leave the
+	// vehicle" does), and everything below names the bike as lara.vehicle -
+	// ItemNewRoom(-1) for one. Nobody rides it any more: stop here (log 774).
+	if (lara.vehicle != item_number) {
+		return;
+	}
 
 	if (lara_item->hit_points <= 0) {
 		killed = 1;
@@ -1352,6 +1547,49 @@ void BikeControl(int16_t item_number) {
 			ItemNewRoom(lara.item_number, room_number);
 		}
 
+		// A script can force Lara into an animation that is not the bike's while she is still
+		// marked as riding. Movement At The Monastery's "you ran over Bobby" punishment (TriggerGroup
+		// 754, Organizer 85) does exactly that: flipeffect 79 teleports Lara to a LARA_START_POS and
+		// flipeffect 77 forces LARA animation 103 (standing), and neither TRNG handler touches
+		// lara.vehicle (DLL 0x1009e09a / 0x1009e1b7 + 0x100828b1). Stock tomb4 and the TRNG-patched
+		// exe have no guard for that: the line below then reads anims[] at a NEGATIVE index for the
+		// bike (677 + 103 - 1864 here), undefined behaviour on Windows and a GetJointAbsPosition
+		// fatal error in this port (log 647). Treat it as the dismount the level evidently intends:
+		// Lara keeps the forced animation where the script put her, the bike is parked in its idle
+		// pose where it stands. DEVIATION by necessity - the original has no defined behaviour here.
+		// The set is the level's own (log 1148): the rider animations Lara's slot and the bike's
+		// both have, as the jeep's guard counts them (log 762). Until then it was a fixed 29
+		// (relative 0-28, the stock wad's), and TRBiohazard's bike has 31 - its reverse, states 3
+		// and 4, is relative 29 / 30 - so BACK at a standstill threw Lara off in `level6`.
+		{
+			int32_t extra_base = objects[T4PlusGetMotorbikeExtraSlotID()].anim_index;
+			if (!T4PlusRiderAnimMirrors(T4PlusGetMotorbikeSlotID(), T4PlusGetMotorbikeExtraSlotID())) {
+				const int32_t set_count = std::min(T4PlusObjectAnimCount(T4PlusGetMotorbikeExtraSlotID()),
+				                                   T4PlusObjectAnimCount(T4PlusGetMotorbikeSlotID()));
+				Log(1, "BikeControl: Lara's animation %d is outside the bike set [%d..%d] - a script moved her off the bike; dismounting (log 647)",
+				    (int32_t)lara_item->anim_number, extra_base, extra_base + set_count - 1);
+				NGLaraAnimWatchReport("BikeControl guard");
+				item->anim_number = objects[T4PlusGetMotorbikeSlotID()].anim_index + 18;
+				item->frame_number = anims[item->anim_number].frame_base;
+				item->current_anim_state = 15;
+				item->goal_anim_state = 15;
+				item->speed = 0;
+				bike->velocity = 0;
+				lara.vehicle = NO_ITEM;
+				lara.gun_status = LG_NO_ARMS;
+				lara.hit_direction = -1;
+				return;
+			}
+		}
+
+		// TRNG's patch 0x12D (exe 0x4641A6): the bike against the objects and statics near
+		// it - a jump, a shake, a bounce, a blow to Lara's head, an enemy pushed away (log
+		// 1067). Every game while the vehicle collision is on (log 1066); its enemy table
+		// only in TRNG games. A bike it blew up is not ridden on (the exe carries on with it).
+		if (NGCollBikeFinale(&hitWall, killed) && lara.vehicle == NO_ITEM) {
+			return;
+		}
+
 		lara_item->pos.x_pos = item->pos.x_pos;
 		lara_item->pos.y_pos = item->pos.y_pos;
 		lara_item->pos.z_pos = item->pos.z_pos;
@@ -1360,14 +1598,27 @@ void BikeControl(int16_t item_number) {
 		lara_item->pos.z_rot = item->pos.z_rot;
 		AnimateBike(item, hitWall, killed);
 		AnimateItem(lara_item);
+
+		// The water explosion inside AnimateBike cleared lara.vehicle and killed
+		// the item. The exe carries on - it mirrors the animation onto the dead
+		// item, emits exhaust smoke and asks its get-off routine about
+		// items[-1], all without effect there; here that index is out of
+		// bounds, so the frame ends (log 788).
+		if (lara.vehicle == NO_ITEM)
+			return;
 		item->anim_number = objects[T4PlusGetMotorbikeSlotID()].anim_index + lara_item->anim_number - objects[T4PlusGetMotorbikeExtraSlotID()].anim_index;
 		item->frame_number = lara_item->frame_number + anims[item->anim_number].frame_base - anims[lara_item->anim_number].frame_base;
 		camera.target_elevation = -DEGREES_TO_ROTATION(30);
 
-		if (bike->flags & 0x40 && item->pos.y_pos == item->floor) {
+		// AnimateBike can already have blown the bike up this frame (a
+		// non-TRNG game's water reaction), which clears lara.vehicle. The exe
+		// has no test and would explode item -1 here; one explosion is enough
+		// (log 774).
+		if (lara.vehicle != NO_ITEM && bike->flags & 0x40 && item->pos.y_pos == item->floor) {
 			ExplodingDeath2(lara.item_number, -1, CLICK_SIZE);
 			lara_item->hit_points = 0;
 			lara_item->flags |= IFL_INVISIBLE;
+			bike_explode_reason = "landed with the fatal-fall flag (0x40) set";
 			BikeExplode(item);
 			return;
 		}
@@ -1395,6 +1646,26 @@ void BikeControl(int16_t item_number) {
 
 			TriggerExhaustSmoke(pos.x, pos.y, pos.z, item->pos.y_rot + 0x8000, smokeVel, 0);
 		}
+	}
+
+	// TEMP DEBUG: one line per frame while Lara is riding. dont_exit_bike is
+	// the thing that blocks dismounting and it is set purely from the bike's
+	// tilt, so seeing x_rot/z_rot alongside it says whether "cannot get off"
+	// is its own fault or just a symptom of the model tumbling. can_get_off is
+	// the geometry probe; state 15 is the idle-on-bike state from which both
+	// dismount (JUMP+RIGHT) and push-back (BACK) are reachable.
+	if (T4P_GETENV("T4P_DEBUG_BIKE")) {
+		fprintf(stderr, "BIKE: gc=%u lara(anim=%d state=%d goal=%d) vel=%d speed=%d "
+		        "rot=(x %d z %d y %d) dont_exit=%d can_get_off=%d room=%d pos=(%d,%d,%d) "
+		        "flags=%#x mesh_bits=%#x input=%#x\n",
+		        (uint32_t)GlobalCounter, (int32_t)lara_item->anim_number,
+		        (int32_t)lara_item->current_anim_state, (int32_t)lara_item->goal_anim_state,
+		        bike ? bike->velocity : -1, (int32_t)item->speed,
+		        (int32_t)item->pos.x_rot, (int32_t)item->pos.z_rot, (int32_t)item->pos.y_rot,
+		        (int32_t)dont_exit_bike, CanGetOff(1), (int32_t)item->room_number,
+		        item->pos.x_pos, item->pos.y_pos, item->pos.z_pos,
+		        (int32_t)item->flags, (int32_t)item->mesh_bits, (uint32_t)input);
+		fflush(stderr);
 	}
 
 	BikeCheckGetOff();

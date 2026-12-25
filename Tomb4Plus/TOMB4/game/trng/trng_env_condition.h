@@ -59,6 +59,7 @@ enum NGEnvironmentType {
 	ENV_ITEM_EXTRA_AT_LEFT = 0x0036,
 	ENV_ITEM_EXTRA_AT_RIGHT = 0x0037,
 	ENV_ITEM_TEST_POSITION = 0x0038,
+	ENV_HOLD_EXTRA_ITEM_IN_HANDS = 0x0039,
 	ENV_CONDITION_TRIGGER_GROUP = 0x003a,
 	ENV_ROOM_IS = 0x003b,
 	ENV_PLAYER_IS_SLEEPING = 0x003c,
@@ -92,6 +93,25 @@ struct TestEnvConditionTripletResult {
 	int32_t seek_item = -1;
 	int32_t test_position_id = -1;
 };
+
+// Snap an orientation to the nearest cardinal (or diagonal, when
+// test_force_horthogonal is false) and report how far it had to move. Every ENV
+// condition that talks about "in front"/"at left"/"at right" works off this
+// rather than the raw facing.
+uint16_t NGGetAlignedOrient(uint16_t orient, bool test_force_horthogonal, int32_t *gap);
+
+// TRNG's EnvPosition (GlobTomb4.EnvPosition; 1.3.0.7 0x1035c9c8 facing, 0x1035c9ca / ce / d2 x / y / z): the place and
+// facing the ENV_POS_* flags of the LAST environment condition tested with any flag ask Lara to stand at. An animation
+// record with FAN_ALIGN_TO_ENV_POS and no test position puts her there (trng_animation.cpp). Written by
+// TestEnvConditionTriplet; `written` is the port's: cleared before a record is tested (log 1145).
+struct NG_ENV_POSITION {
+	int32_t x = 0;
+	int32_t y = 0;
+	int32_t z = 0;
+	int16_t orient = 0;
+	bool written = false;
+};
+extern NG_ENV_POSITION ng_env_position;
 
 TestEnvConditionTripletResult TestEnvConditionTriplet(NG_MULTI_ENV_TRIPLET* triplet, bool set_alignment_variables, int32_t item_index);
 bool TestMultiEnvCondition(int32_t multi_env_condition_id, bool evaluate_as_or, int32_t item_index);

@@ -29,6 +29,8 @@ void system_free(void* ptr);
 void system_report_stray_allocation();
 
 void Log(uint32_t type, const char* s, ...);
+// The highest Log() type that is printed (default 2, T4P_LOG_LEVEL overrides).
+uint32_t T4PLogLevelThreshold();
 void GlobalLog(const char* s, ...);
 
 extern FILE* logF;

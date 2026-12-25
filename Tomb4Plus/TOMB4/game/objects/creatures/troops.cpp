@@ -222,7 +222,7 @@ void TroopControl(int16_t item_number) {
 					head = info.angle;
 
 				troop->maximum_turn = DEGREES_TO_ROTATION(10);
-				tilt = angle >> 1;
+				tilt = angle / 2;
 
 				if (item->ai_bits & GUARD || item->ai_bits & FOLLOW && (troop->reached_goal || iDistance > 0x400000))
 					item->goal_anim_state = 2;

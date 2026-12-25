@@ -3,11 +3,13 @@
 #include "dxshell.h"
 #include "function_stubs.h"
 #include "winmain.h"
+#include "../game/trng/trng_flep_patches.h"
 
 TEXTURE* Textures;
 int32_t nTextures;
+int32_t g_texture_pool_generation = 0;
 
-bgfx::TextureHandle CreateTexturePage(int32_t w, int32_t h, int32_t MipMapCount, int32_t* pSrc, rgbfunc RGBM, int32_t format) {
+bgfx::TextureHandle CreateTexturePage(int32_t w, int32_t h, int32_t MipMapCount, int32_t* pSrc, rgbfunc RGBM, int32_t format, bool force_bilinear) {
 	bgfx::TextureHandle tSurf;
 
 	int32_t* lS;
@@ -73,8 +75,16 @@ bgfx::TextureHandle CreateTexturePage(int32_t w, int32_t h, int32_t MipMapCount,
 		}
 	}
 
+	// The classic bitmap font's glyph atlas is magnified far more aggressively
+	// at modern render resolutions than the DOS/PSX-heritage engine's own
+	// point-sampled world-texture look was designed for (e.g. 1920x1080 vs.
+	// the reference engine's small window) - the real Windows engine renders
+	// menu/HUD/subtitle text smoothly regardless of the user's world-texture
+	// filtering preference, so force bilinear here independent of
+	// App.Filtering, rather than following the world-texture default.
 	uint64_t flags = BGFX_TEXTURE_NONE;
-	if (App.Filtering) {
+	const bool filtering = NGFlepExePatches()->force_filtering < 0 ? App.Filtering : NGFlepExePatches()->force_filtering != 0;   // FLEP "Force bilinear filtering"
+	if (filtering || force_bilinear) {
 		flags |= BGFX_SAMPLER_NONE;
 	} else {
 		flags |= BGFX_SAMPLER_POINT;
@@ -94,7 +104,13 @@ void FreeTextures() {
 			bgfx::destroy(tex->tex);
 			Log(4, "Released %s @ %i", "Texture", i);
 		} else {
-			Log(1, "%s Attempt To Release NULL Ptr", "Texture");
+			// Not an error: a slot that never got a bgfx handle has nothing to
+			// destroy. In practice this is slot 0 on every level teardown - the
+			// freed indices always start at 1 - so the old "Texture Attempt To
+			// Release NULL Ptr" was one line of error-level noise per level
+			// describing a slot that was correctly skipped. Kept at the same
+			// volume as the success case, and it now says which slot.
+			Log(4, "Skipped %s @ %i (no handle)", "Texture", i);
 		}
 	}
 
@@ -102,4 +118,6 @@ void FreeTextures() {
 		SYSTEM_FREE(Textures);
 		Textures = nullptr;
 	}
+
+	g_texture_pool_generation++;
 }

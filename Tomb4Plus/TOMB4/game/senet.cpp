@@ -15,6 +15,8 @@
 #include "../specific/input.h"
 #include "lara.h"
 #include "../specific/file.h"
+#include "trng/trng_flep_patches.h"
+#include "trep/trep_extras.h"
 
 int32_t SenetTargetX;
 int32_t SenetTargetZ;
@@ -282,7 +284,7 @@ void GameStixControl(int16_t item_number) {
 							item2->flags |= IFL_INVISIBLE | IFL_CODEBITS;
 							RemoveActiveItem(i);
 							item2->status = ITEM_INACTIVE;
-							item2->after_death = 1;
+							item2->after_death = trep_extras.corpses_stay ? 1 : NGCorpseFadeStartValue();
 						}
 					}
 				}
@@ -493,6 +495,7 @@ void DrawGodHead(ITEM_INFO* item) {
 			alpha = 255;
 
 		GlobalAlpha = alpha << 24;
+		NGFlepVSSubject(item->object_number, 0);   // FLEP's vertex shader subject, 0x40FCEF (log 898)
 		phd_PutPolygons(*meshpp, rate);
 		GlobalAlpha = oldAlpha;
 	}

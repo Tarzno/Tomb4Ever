@@ -1,9 +1,17 @@
+#include "../../game/trng/trng_standby.h"
+#include "../../game/trng/trng_cutscene_actor.h"
 #include "../../tomb4/pch.h"
 
 #include "../mod_config.h"
 
 #include "../../game/gameflow.h"
+#include "../../game/objects.h"
 #include "../../game/trng/trng.h"
+#include "../../game/trng/trng_tokyosu.h"
+#include "../../game/trng/trng_progressive_action.h"   // NGFreezeAllActive
+#include "../../game/control.h"   // anims
+#include "../../game/lara.h"      // lara_item
+#include "../../specific/file.h"  // num_anims
 
 int16_t T4PlusGetLaraSlotID() {
 	return get_game_mod_level_objects_info(gfCurrentLevel)->lara_slot;
@@ -86,7 +94,19 @@ int16_t T4PlusGetJeepSlotID() {
 }
 
 int16_t T4PlusGetMotorbikeExtraSlotID() {
-	return get_game_mod_level_objects_info(gfCurrentLevel)->motorbike_extra_slot;
+	int16_t slot = get_game_mod_level_objects_info(gfCurrentLevel)->motorbike_extra_slot;
+
+	// TRNG's "JEEP and SIDECAR in one level" (manual, CUST_SET_JEEP_KEY_SLOT, since 1.1.8.6):
+	// the wad keeps the JEEP's Lara animations in VEHICLE_EXTRA (33) and copies the SIDECAR's
+	// into the new slot MOTORBIKE_LARA (469). Tomb_NextGeneration.dll 1.3.0.7 decides at level
+	// load (0x100b3f9a): if objects[469].anim_index != 0 it rewrites the eleven bike-code reads
+	// of objects[VEHICLE_EXTRA].anim_index (exe operands 0x46392b..0x46618a, patcher 0x1000c8e8)
+	// to objects[469].anim_index; otherwise it puts VEHICLE_EXTRA back. Mirror that whenever the
+	// manifest keeps the stock slot. Movement At The Monastery's snowmobile (MOTORBIKE item 368)
+	// rode on the jeep set without this: stuck in anim 774/779, seated at jeep height, no dismount.
+	if (slot == VEHICLE_EXTRA && objects[MOTORBIKE_LARA].anim_index != 0)
+		return MOTORBIKE_LARA;
+	return slot;
 }
 
 int16_t T4PlusGetJeepExtraSlotID() {
@@ -242,9 +262,85 @@ void T4PlusSetupDefaultObjectCustomization() {
 bool T4ObjectControlRoutine(int16_t object_number, int16_t item_num) {
 	NGStoreLastItemMovedIndex(item_num);
 
+	// An item before this one in the pass took it out of the level (action 86, log 1238).
+	if (NGCutsceneEnemyTakenOut(item_num))
+		return false;
+
+	// The same hook's head: an actor's fall, floor, ceiling and wall (action 88), before
+	// the freezes as there (log 1237).
+	NGActorBasicCollision(item_num);
+
+	// TRNG's freeze byte 0x10237A12, set by flipeffect 347 and by StandBy='s
+	// FSB_FREEZE_ENEMIES: the hook before each item's control (0x100bfc9c) stops
+	// EVERY item but the flames, ropes and smoke emitters (log 909; until then
+	// the StandBy half stopped the creatures only, on an assumption).
+	if ((NGFreezeAllActive() || NGStandbyFreezesEnemies()) && NGFreezeAllSkipsSlot(object_number)) {
+		if (T4P_GETENV("T4P_DEBUG_FREEZE_ALL")) {
+			static uint32_t said_gc = 0xffffffff;
+			static int32_t skipped = 0;
+			skipped++;
+			if (said_gc != (uint32_t)GlobalCounter || (skipped % 600) == 0) {
+				said_gc = (uint32_t)GlobalCounter;
+				fprintf(stderr, "FREEZE_ALL: gc=%u control skipped (item %d slot %d; %d skips so far)\n",
+				        (uint32_t)GlobalCounter, (int32_t)item_num, (int32_t)object_number, skipped);
+				fflush(stderr);
+			}
+		}
+		return false;
+	}
+
+	// A TokyoSU projectile slot's control works on effects[], not on items[].
+	if (NGTokyoSUIsEffectOnlySlot(object_number)) {
+		if (T4P_GETENV("T4P_DEBUG_TOKYOSU")) {
+			static int32_t said = 0;
+			if (said < 4) {
+				said++;
+				fprintf(stderr, "T4P_DEBUG_TOKYOSU: item %d is of projectile slot %d - its effect control is not run on an item\n",
+				        item_num, object_number);
+			}
+		}
+		return false;
+	}
+
 	if (!NGIsItemFrozen(item_num)) {
-		return true;
+		return NGActorHeavyTriggers(item_num);   // the hook's tail (log 1237)
 	} else {
+		// TEMP DEBUG (smoke repro): report items skipped as "frozen".
+		if (T4P_GETENV("T4P_DEBUG_FROZEN")) {
+			static int32_t dbg_cnt = 0;
+			if (++dbg_cnt % 30 == 0) {
+				fprintf(stderr, "FROZEN skip: item=%d obj=%d ticks=%d\n",
+				        item_num, object_number, NGGetItemFrozenTimer(item_num));
+				fflush(stderr);
+			}
+		}
 		return false;
 	}
 }
+
+int32_t T4PlusObjectAnimCount(int32_t slot) {
+	if (slot < 0 || slot >= NUMBER_OBJECTS || !objects[slot].loaded)
+		return 0;
+
+	// A slot's animations run up to the next slot's first one: the level stores
+	// one table, in slot order, and each object only its starting index.
+	const int32_t first = objects[slot].anim_index;
+	if (first < 0 || first >= num_anims)
+		return 0;
+
+	int32_t end = num_anims;
+	for (int32_t i = 0; i < NUMBER_OBJECTS; i++) {
+		if (objects[i].loaded && objects[i].anim_index > first && objects[i].anim_index < end)
+			end = objects[i].anim_index;
+	}
+	return end - first;
+}
+
+bool T4PlusRiderAnimMirrors(int32_t vehicle_slot, int32_t rider_slot) {
+	if (vehicle_slot < 0 || rider_slot < 0 || vehicle_slot >= NUMBER_OBJECTS || rider_slot >= NUMBER_OBJECTS)
+		return false;
+
+	const int32_t relative = lara_item->anim_number - objects[rider_slot].anim_index;
+	return relative >= 0 && relative < T4PlusObjectAnimCount(rider_slot) && relative < T4PlusObjectAnimCount(vehicle_slot);
+}
+

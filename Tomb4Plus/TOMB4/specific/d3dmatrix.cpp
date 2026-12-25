@@ -7,6 +7,9 @@
 GFXMATRIX D3DMView;
 GFXMATRIX D3DLightMatrix;
 GFXMATRIX D3DInvCameraMatrix;
+float mW2VStackInverse[3][3];
+float mW2VStack[3][3];
+float mW2VRot[3][3];
 
 GFXMATRIX* D3DIdentityMatrix(GFXMATRIX* mx) {
 	mx->_11 = 1;

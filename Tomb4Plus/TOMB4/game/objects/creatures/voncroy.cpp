@@ -19,6 +19,7 @@
 #include "../../savegame.h"
 #include "../../../specific/file.h"
 #include "../../../tomb4/tomb4plus/t4plus_objects.h"
+#include "../../trng/trng_flep_patches.h"
 
 static BITE_INFO voncroy_hit = { 0, 35, 130, 18 };
 
@@ -45,13 +46,41 @@ static VonCroyCutData VonCroyCutscenes[15] = {
 	{ {66935, -3372, 40726}, {0, 0, 0}, 0x40000 }
 };
 
-static int16_t VonCroyCutTracks[64] = {
+static int16_t VonCroyCutTracks[61] = {	// the exe's 61 words at 0x4AB440 (log 1147)
 	31, 62, -1, 30, 24, -1, 17, 44, 1, 46, 3, 11, 10, 45, 13, 4, 39, -1, 67, 34, 61, -1, -1, -1, 70, 28, -1, -1, -1, -1, -1, -1,
-	-1, -1, 68, 26, 43, -1, -1, -1, -1, -1, -1, 37, -1, -1, 36, 21, 25, 23, -1, -1, -1, 38, -1, -1, 36, 21, 25, 23, -1, -1, -1, -1
+	-1, -1, 68, 26, 43, -1, -1, -1, -1, -1, -1, 37, -1, -1, 36, 21, 25, 23, -1, -1, -1, 38, -1, -1, 36, 21, 25, 23, -1
 };
 
 uint8_t VonCroyCutFlags[MAX_VONCROY_FLAGS];	//flags cut played
 int8_t bVoncroyCutScene;
+
+// The three tables above are tomb4's own level 1 written into the exe: the
+// index is Von Croy's AI-node counter (item_flags[3]) or the number of the
+// "Lara location" pad she last stood on, and nothing in the exe tests either
+// against the table - a custom level whose numbers pass the end reads and WRITES
+// whatever lies behind the arrays. Outside the tables there is no track, the
+// cut counts as played, and nothing is recorded (review round 2, entry 20).
+// Log 1147: the exe's track table (0x4AB440) and pad table (0x4AB4BC) have 61
+// entries each, pads 0-60; the 62nd track word is alignment padding (0, so
+// pad 61 would play track 0), the pad table's 7 padding bytes are the zeros at
+// 61-67 above, and the cut-played flags (0x7FE180) are 64 bytes followed by
+// other globals (0x7FE1C0 on). No installed game numbers past 29 (The Cursed
+// Conundrum's last route point) and none uses the pad flipeffect 45, so the
+// pad is -128 from Lara's first frame on - the reads past the end are never reached.
+static int16_t VonCroyTrackAt(int32_t location) {
+	return (location >= 0 && location < (int32_t)(sizeof(VonCroyCutTracks) / sizeof(VonCroyCutTracks[0]))) ?
+	       VonCroyCutTracks[location] : (int16_t)-1;
+}
+
+static bool VonCroyCutPlayed(int32_t location) {
+	return (location >= 0 && location < MAX_VONCROY_FLAGS) ? VonCroyCutFlags[location] != 0 : true;
+}
+
+static void VonCroySetCutPlayed(int32_t location) {
+	if (location >= 0 && location < MAX_VONCROY_FLAGS) {
+		VonCroyCutFlags[location] = 1;
+	}
+}
 
 static PHD_VECTOR actualCameraPos;
 static PHD_VECTOR actualCameraTarget;
@@ -76,7 +105,12 @@ void SetCutSceneCamera(ITEM_INFO* item) {
 	actualCameraPos.x = camera.pos.x;
 	actualCameraPos.y = camera.pos.y;
 	actualCameraPos.z = camera.pos.z;
-	cut = &VonCroyCutscenes[VonCroyCutIndices[lara.locationPad]];
+	// Pads without a cut hold 255 in the index table, and the pad number
+	// itself can lie outside it: an empty record leaves the camera where it is.
+	static VonCroyCutData no_cut = { {0, 0, 0}, {0, 0, 0}, 0 };
+	const int32_t pad = lara.locationPad;
+	const int32_t cut_index = (pad >= 0 && pad < (int32_t)sizeof(VonCroyCutIndices)) ? VonCroyCutIndices[pad] : 255;
+	cut = cut_index < (int32_t)(sizeof(VonCroyCutscenes) / sizeof(VonCroyCutscenes[0])) ? &VonCroyCutscenes[cut_index] : &no_cut;
 	f = cut->f;
 
 	if (f & 0xFFFF)
@@ -175,8 +209,8 @@ void DoVonCroyCutscene(ITEM_INFO* item, CREATURE_INFO* info) {
 
 	if (item->item_flags[3] == 8 || item->item_flags[3] == 15) {
 		if (lara_item->current_anim_state == AS_HANG || lara_item->current_anim_state == AS_HANGLEFT || lara_item->current_anim_state == AS_HANGRIGHT) {
-			S_CDPlay(VonCroyCutTracks[item->item_flags[3]], 0);
-			VonCroyCutFlags[item->item_flags[3]] = 1;
+			S_CDPlay(VonCroyTrackAt(item->item_flags[3]), 0);
+			VonCroySetCutPlayed(item->item_flags[3]);
 			item->item_flags[2] = 2;
 		}
 
@@ -211,13 +245,18 @@ void DoVonCroyCutscene(ITEM_INFO* item, CREATURE_INFO* info) {
 			}
 
 			GetAIEnemy(info, lara.locationPad);
-			item->pos.x_pos = info->enemy->pos.x_pos;
-			item->pos.y_pos = info->enemy->pos.y_pos;
-			item->pos.z_pos = info->enemy->pos.z_pos;
+			// No AI node carries this pad's number: the exe reads through NULL
+			// here. He plays the cut where he stands (review round 2, entry 20).
+			if (info->enemy) {
+				item->pos.x_pos = info->enemy->pos.x_pos;
+				item->pos.y_pos = info->enemy->pos.y_pos;
+				item->pos.z_pos = info->enemy->pos.z_pos;
+			}
 			ang = (int16_t)phd_atan(lara_item->pos.z_pos - item->pos.z_pos, lara_item->pos.x_pos - item->pos.x_pos);
 
 			if (item->item_flags[3] == 14 || item->item_flags[3] == 3) {
-				item->pos.y_rot = info->enemy->pos.y_rot;
+				if (info->enemy)
+					item->pos.y_rot = info->enemy->pos.y_rot;
 				info->LOT.is_jumping = true;
 				info->maximum_turn = 0;
 			} else if (item->item_flags[3] == 43 || item->item_flags[3] == 53) {
@@ -257,7 +296,7 @@ void DoVonCroyCutscene(ITEM_INFO* item, CREATURE_INFO* info) {
 				ScreenFading = 0;
 				SetScreenFadeIn(16);
 				item->trigger_flags++;
-				S_StartSyncedAudio(VonCroyCutTracks[item->item_flags[3]]);
+				S_StartSyncedAudio(VonCroyTrackAt(item->item_flags[3]));
 			}
 
 			break;
@@ -271,7 +310,7 @@ void DoVonCroyCutscene(ITEM_INFO* item, CREATURE_INFO* info) {
 				if (item->item_flags[3] != 14)
 					item->goal_anim_state = 1;
 			} else {
-				if (LegacyTrack != VonCroyCutTracks[item->item_flags[3]])
+				if (LegacyTrack != VonCroyTrackAt(item->item_flags[3]))
 					item->trigger_flags = 3;
 
 				if (item->current_anim_state == 1) {
@@ -297,8 +336,8 @@ void DoVonCroyCutscene(ITEM_INFO* item, CREATURE_INFO* info) {
 			bDisableLaraControl = 0;
 			SetFadeClip(0, 1);
 			item->trigger_flags = 0;
-			VonCroyCutFlags[item->item_flags[3]] = 1;
-			ang = info->enemy->pos.y_rot - item->pos.y_rot;
+			VonCroySetCutPlayed(item->item_flags[3]);
+			ang = info->enemy ? info->enemy->pos.y_rot - item->pos.y_rot : 0;	// the exe has no test
 
 			if (ang > 0x400)
 				item->required_anim_state = 22;
@@ -333,6 +372,62 @@ void InitialiseVoncroy(int16_t item_number) {
 	memset(VonCroyCutFlags, 0, MAX_VONCROY_FLAGS);
 }
 
+// Log 1146 - Von Croy without a node. Both controls read his node through the pointer
+// GetAITarget leaves in `enemy`. It is NULL for one frame whenever he had none and finds
+// none for his current number (item_flags[3]): the first frame after his AI slot is set up
+// (InitialiseSlot - his first frame, or a slot taken back from a farther creature), after a
+// load that did not bring his node back, and the frame after he passes his last node (`ifl3`
+// clears it at the bottom). The exe tests the pointer at a few sites only (0x419490: EBX at
+// 0x419CD4, 0x41A31F, 0x41A357, 0x41A47A; 0x41ADA0: EDI against EBP at 0x41B134, 0x41B680,
+// 0x41B6B4, 0x41B890) - the `enemy &&` / `oEnemy &&` kept below - and reads through NULL
+// everywhere else, an access violation on Windows as here. At those sites the port reads
+// Lara instead: CreatureAIInfo writes her into the same pointer in the same frame (its own
+// `if (!enemy) enemy = lara_item`), this frame's AI info describes her, and from the next
+// frame on the routine reads her there itself - so the result is what the original does one
+// frame later. A copy of the node's position or facing into Von Croy (a jump onto the node's
+// spot) is left out instead: with no node he stays where he stands, as DoVonCroyCutscene's
+// own guards already do. The exe's NULL tests and every other site are unchanged.
+//
+// T4P_DEBUG_VONCROY_DROP_NODE="<gc>[,<gc>...]" drops his node at those GlobalCounter frames
+// before GetAITarget, as InitialiseSlot does, and then prints a line each time a control
+// reads Lara in its place - the way to reach that frame headlessly in any state.
+static void VonCroyDebugDropNode(int16_t item_number, CREATURE_INFO* VonCroy, const char* routine) {
+	const char* frames = T4P_GETENV("T4P_DEBUG_VONCROY_DROP_NODE");
+	static const char* last_routine = NULL;
+
+	if (!frames)
+		return;
+
+	if (routine != last_routine) {
+		fprintf(stderr, "VONCROY: gc=%u item=%d runs %s\n", (uint32_t)GlobalCounter, (int32_t)item_number, routine);
+		last_routine = routine;
+	}
+
+	for (const char* q = frames; q; q = (q = strchr(q, ',')) ? q + 1 : NULL) {
+		if ((uint32_t)strtoul(q, NULL, 0) == (uint32_t)GlobalCounter) {
+			fprintf(stderr, "VONCROY: gc=%u item=%d state=%d iflags3=%d: node dropped (was %s)\n",
+			        (uint32_t)GlobalCounter, (int32_t)item_number, (int32_t)items[item_number].current_anim_state,
+			        (int32_t)items[item_number].item_flags[3],
+			        !VonCroy->enemy ? "none" : VonCroy->enemy == lara_item ? "Lara" : VonCroy->enemy == &VonCroy->ai_target ? "his node" : "an item");
+			VonCroy->enemy = NULL;
+			return;
+		}
+	}
+}
+
+static ITEM_INFO* VonCroyEnemyOrLara(int16_t item_number, ITEM_INFO* enemy) {
+	if (enemy)
+		return enemy;
+
+	if (T4P_GETENV("T4P_DEBUG_VONCROY_DROP_NODE"))
+		fprintf(stderr, "VONCROY: gc=%u item=%d state=%d goal=%d iflags2=%d iflags3=%d: no node - Lara read in its place\n",
+		        (uint32_t)GlobalCounter, (int32_t)item_number, (int32_t)items[item_number].current_anim_state,
+		        (int32_t)items[item_number].goal_anim_state, (int32_t)items[item_number].item_flags[2],
+		        (int32_t)items[item_number].item_flags[3]);
+
+	return lara_item;
+}
+
 void VoncroyRaceControl(int16_t item_number) {
 	ITEM_INFO* item;
 	ITEM_INFO* oEnemy;
@@ -341,8 +436,6 @@ void VoncroyRaceControl(int16_t item_number) {
 	AI_INFO info;
 	int32_t Xoffset, Zoffset, x, y, z, nearheight, midheight, farheight, dx, dz, distance, ahead = 0, iAngle, h, c;
 	int16_t tilt, angle, torso_x, torso_y, head, room_number, jump_ahead, long_jump_ahead, ifl3;
-	static int16_t* meshpp = meshes[objects[VON_CROY].mesh_index + 42];
-	static int32_t talk = 0;
 
 	if (!CreatureActive(item_number))
 		return;
@@ -384,6 +477,13 @@ void VoncroyRaceControl(int16_t item_number) {
 	else
 		long_jump_ahead = 1;
 
+	// FLEP "Fix hurt Von Croy bug" (stub behind 0x41AF2E, log 743).
+	if (NGFlepExePatches()->voncroy_never_hurt) {
+		item->ai_bits = FOLLOW;
+		VonCroy->hurt_by_lara = 0;
+	}
+
+	VonCroyDebugDropNode(item_number, VonCroy, "VoncroyRaceControl (0x41ADA0)");
 	GetAITarget(VonCroy);
 	oEnemy = VonCroy->enemy;
 
@@ -406,13 +506,17 @@ void VoncroyRaceControl(int16_t item_number) {
 	GetCreatureMood(item, &info, true);
 	CreatureMood(item, &info, true);
 
+	// Log 1146: where the exe reads oEnemy (EDI) untested, a NULL one reads as Lara -
+	// see VonCroyEnemyOrLara above.
+	auto node = [&]() { return VonCroyEnemyOrLara(item_number, oEnemy); };
+
 	if (VonCroy->enemy == lara_item) {
 		iAngle = info.angle;
 		distance = info.distance;
 	} else {
 		dx = lara_item->pos.x_pos - item->pos.x_pos;
 		dz = lara_item->pos.z_pos - item->pos.z_pos;
-		iAngle = phd_atan(dz, dx) - item->pos.y_rot;
+		iAngle = int16_t(phd_atan(dz, dx) - item->pos.y_rot);   // 16 bits, as the exe (0x41B04A, log 1054)
 
 		if (iAngle > -FRONT_ARC && iAngle < FRONT_ARC)
 			ahead = 1;
@@ -424,24 +528,16 @@ void VoncroyRaceControl(int16_t item_number) {
 
 	angle = CreatureTurn(item, VonCroy->maximum_turn);
 
-	if (bUseSpotCam && LegacyTrack == 80) {
-		talk++;
-
-		if ((talk > 0 && talk < 565) ||
-		        (talk > 705 && talk < 927))
-			meshes[objects[VON_CROY].mesh_index + 42] = meshes[objects[ACTOR1_SPEECH_HEAD1 + (GetRandomControl() & 1)].mesh_index + 42];
-		else
-			meshes[objects[VON_CROY].mesh_index + 42] = meshpp;
-
-		if (talk > 580 && talk < 693)
-			lara.mesh_ptrs[LM_HEAD] = meshes[objects[(GetRandomControl() & 3) + LARA_SPEECH_HEAD1].mesh_index + 2 * LM_HEAD];
-		else
-			lara.mesh_ptrs[LM_HEAD] = meshes[objects[T4PlusGetLaraSkinSlotID()].mesh_index + 2 * LM_HEAD];
-	} else {
-		talk = 0;
-		lara.mesh_ptrs[LM_HEAD] = meshes[objects[T4PlusGetLaraSkinSlotID()].mesh_index + 2 * LM_HEAD];
-		meshes[objects[VON_CROY].mesh_index + 42] = meshpp;
-	}
+	// A "talking head" block used to stand here: while track 80 played under a
+	// flyby it swapped Von Croy's and Lara's head meshes for the speech heads,
+	// and otherwise wrote Lara's plain head and Von Croy's first-seen head mesh
+	// back EVERY frame. tomb4.exe has none of it - its routine (0x41ADA0) goes
+	// from CreatureTurn (0x41B08E) straight to the state switch (0x41B0B5),
+	// calls GetRandomControl nowhere, and the block's frame numbers (565, 705,
+	// 927, 580, 693) occur nowhere in the program. It undid any head mesh swap
+	// while a Von Croy was active and kept a mesh pointer in a function-static
+	// that belonged to the first level it ran in. Removed in log 722 (review
+	// round 2, entry 6).
 
 	switch (item->current_anim_state) {
 		case 1:
@@ -462,11 +558,17 @@ void VoncroyRaceControl(int16_t item_number) {
 			}
 
 			if (VonCroy->reached_goal) {
+				// The exe's condition (0x41B134): `(oEnemy && flags && C) || D`, so a true
+				// `lara.location > item_flags[3]` (D) enters with no node and the exe's switch
+				// reads through NULL. reached_goal with no node needs a load that did not bring
+				// the node back (savegame.cpp rebuilds it). Until log 1146 the port tested
+				// oEnemy around the whole condition; now the switch reads Lara, as at every
+				// other untested site (VonCroyEnemyOrLara). The pit-jump lives in `case 12`.
 				if (oEnemy && oEnemy->flags && (distance < 0x900000 || !objects[BAT].loaded) || lara.location > item->item_flags[3]) {
 					if (item->item_flags[2] != 6)
 						item->item_flags[2] = 0;
 
-					switch (oEnemy->flags) {
+					switch (node()->flags) {
 						case 0:
 						case 32:
 							ifl3 = -1;
@@ -476,7 +578,8 @@ void VoncroyRaceControl(int16_t item_number) {
 							item->current_anim_state = 29;
 							item->anim_number = objects[VON_CROY].anim_index + 37;
 							item->frame_number = anims[item->anim_number].frame_base;
-							item->pos = oEnemy->pos;
+							if (oEnemy)   // log 1146: no node, no jump onto it
+								item->pos = oEnemy->pos;
 							ifl3 = 1;
 							break;
 
@@ -485,7 +588,8 @@ void VoncroyRaceControl(int16_t item_number) {
 							item->anim_number = objects[VON_CROY].anim_index + 36;
 							item->frame_number = anims[item->anim_number].frame_base;
 							VonCroy->LOT.is_jumping = true;
-							item->pos = oEnemy->pos;
+							if (oEnemy)   // log 1146: no node, no jump onto it
+								item->pos = oEnemy->pos;
 							ifl3 = 1;
 							break;
 
@@ -518,6 +622,10 @@ void VoncroyRaceControl(int16_t item_number) {
 
 							break;
 
+						// No case 12 here: the aligned jump over a pit (0x419EAC) is the LEVEL-1 control's,
+						// 0x419490, VoncroyControl below. The exe's table for this routine (0x41BD2C) sends
+						// 12 to the default. It stood here from 2026-08 to log 1057 for Another Bloody
+						// Christmas, whose exe uses the level-1 control everywhere (log 743).
 						case 34:
 
 							if (lara.location > item->item_flags[3])
@@ -542,7 +650,8 @@ void VoncroyRaceControl(int16_t item_number) {
 								item->goal_anim_state = 3;
 							else {
 								item->goal_anim_state = 34;
-								item->pos = oEnemy->pos;
+								if (oEnemy)   // log 1146: no node, no jump onto it
+									item->pos = oEnemy->pos;
 							}
 
 							break;
@@ -596,11 +705,11 @@ void VoncroyRaceControl(int16_t item_number) {
 			} else if (VonCroy->monkey_ahead)
 				item->goal_anim_state = 1;
 			else if (!VonCroy->reached_goal) {
-				if (info.distance < 0x64000 && oEnemy->flags != 32)
+				if (info.distance < 0x64000 && node()->flags != 32)
 					item->goal_anim_state = 1;
 				else if (info.distance > 0x900000)
 					item->goal_anim_state = 3;
-			} else if (oEnemy->flags == 32)
+			} else if (node()->flags == 32)
 				ifl3 = -1;
 			else
 				item->goal_anim_state = 1;
@@ -630,17 +739,18 @@ void VoncroyRaceControl(int16_t item_number) {
 			} else if (VonCroy->monkey_ahead)
 				item->goal_anim_state = 1;
 			else if (VonCroy->reached_goal) {
-				if (oEnemy->flags == 32)
+				if (node()->flags == 32)
 					ifl3 = -1;
 				else if (info.distance >= 0x4000)
 					item->goal_anim_state = 1;
-				else if (oEnemy->flags == 40) {
+				else if (node()->flags == 40) {
 					VonCroy->maximum_turn = 0;
-					item->pos.y_rot = oEnemy->pos.y_rot;
+					if (oEnemy)   // log 1146
+						item->pos.y_rot = oEnemy->pos.y_rot;
 					item->goal_anim_state = 16;
 					item->item_flags[2] = 6;
 				}
-			} else if (info.distance < 0x64000 && oEnemy->flags != 32 && oEnemy->flags != 40)
+			} else if (info.distance < 0x64000 && node()->flags != 32 && node()->flags != 40)
 				item->goal_anim_state = 1;
 
 			break;
@@ -711,7 +821,8 @@ void VoncroyRaceControl(int16_t item_number) {
 		case 20:
 
 			if (item->frame_number == anims[item->anim_number].frame_base)
-				item->pos = oEnemy->pos;
+				if (oEnemy)   // log 1146: no node, no jump onto it
+					item->pos = oEnemy->pos;
 			else if (item->frame_number == anims[item->anim_number].frame_base + 120)
 				ifl3 = -1;
 
@@ -722,7 +833,7 @@ void VoncroyRaceControl(int16_t item_number) {
 			VonCroy->maximum_turn = 0;
 
 			if (item->item_flags[2])
-				CreatureYRot(&item->pos, oEnemy->pos.y_rot - item->pos.y_rot, HALF_BLOCK_SIZE);
+				CreatureYRot(&item->pos, node()->pos.y_rot - item->pos.y_rot, HALF_BLOCK_SIZE);
 			else
 				CreatureYRot(&item->pos, (int16_t)iAngle, HALF_BLOCK_SIZE);
 
@@ -778,7 +889,7 @@ void VoncroyRaceControl(int16_t item_number) {
 		case 36:
 		case 37:
 			VonCroy->maximum_turn = 0;
-			MoveCreature3DPos(&item->pos, &oEnemy->pos, 8, oEnemy->pos.y_rot - item->pos.y_rot, HALF_BLOCK_SIZE);
+			MoveCreature3DPos(&item->pos, &node()->pos, 8, node()->pos.y_rot - item->pos.y_rot, HALF_BLOCK_SIZE);
 			break;
 	}
 
@@ -904,6 +1015,9 @@ void VoncroyControl(int16_t item_number) {
 	long_jump_ahead = y < nearheight - (CLICK_SIZE + HALF_CLICK_SIZE) && y < midheight - (CLICK_SIZE + HALF_CLICK_SIZE) && y < farheight + CLICK_SIZE && y > farheight - CLICK_SIZE;
 
 	item->ai_bits = FOLLOW;
+	if (NGFlepExePatches()->voncroy_never_hurt)   // stub behind 0x419631
+		VonCroy->hurt_by_lara = 0;
+	VonCroyDebugDropNode(item_number, VonCroy, "VoncroyControl (0x419490)");
 	GetAITarget(VonCroy);
 	target = 0;
 
@@ -988,6 +1102,10 @@ void VoncroyControl(int16_t item_number) {
 		enemy = target;
 	}
 
+	// Log 1146: where the exe reads `enemy` (EBX) untested, a NULL one reads as Lara -
+	// see VonCroyEnemyOrLara above. With a target `enemy` is never NULL.
+	auto node = [&]() { return VonCroyEnemyOrLara(item_number, enemy); };
+
 	if (item->item_flags[3] == 43 && savegame.Game.Secrets > 7) {
 		VonCroy->reached_goal = false;
 		VonCroy->enemy = NULL;
@@ -1008,10 +1126,10 @@ void VoncroyControl(int16_t item_number) {
 	} else if (lara.location == 43 && (item->item_flags[3] == 44 || item->item_flags[3] == 54 || item->item_flags[3] == 44 || item->item_flags[3] == 54))
 		lara.location = (int8_t)item->item_flags[3];
 
-	if (!VonCroyCutFlags[item->item_flags[3]]) {
-		if (VonCroy->reached_goal && item->item_flags[3] == lara.locationPad && VonCroyCutTracks[item->item_flags[3]] != -1 ||
+	if (!VonCroyCutPlayed(item->item_flags[3])) {
+		if (VonCroy->reached_goal && item->item_flags[3] == lara.locationPad && VonCroyTrackAt(item->item_flags[3]) != -1 ||
 		        item->trigger_flags > 0 || lara.locationPad >= item->item_flags[3] &&
-		        !VonCroyCutFlags[lara.locationPad] && VonCroyCutTracks[lara.locationPad] != -1) {
+		        !VonCroyCutPlayed(lara.locationPad) && VonCroyTrackAt(lara.locationPad) != -1) {
 			CreatureJoint(item, 0, VonCroyLaraAI.angle >> 1);
 			CreatureJoint(item, 1, VonCroyLaraAI.x_angle >> 1);
 			CreatureJoint(item, 2, VonCroyLaraAI.angle >> 1);
@@ -1037,14 +1155,14 @@ void VoncroyControl(int16_t item_number) {
 			if (item->required_anim_state)
 				item->goal_anim_state = item->required_anim_state;
 			else if (item->item_flags[2] == 2) {
-				if (enemy->pos.y_rot - item->pos.y_rot < -0x400)
+				if (node()->pos.y_rot - item->pos.y_rot < -0x400)
 					item->goal_anim_state = 35;
-				else if (enemy->pos.y_rot - item->pos.y_rot > 0x400)
+				else if (node()->pos.y_rot - item->pos.y_rot > 0x400)
 					item->goal_anim_state = 22;
 				else {
 					item->item_flags[2] = 0;
 
-					if (!enemy->flags)
+					if (!node()->flags)
 						ifl3 = 1;
 				}
 			} else if (lara.location < item->item_flags[3] && VonCroy->reached_goal)
@@ -1061,7 +1179,7 @@ void VoncroyControl(int16_t item_number) {
 			} else if (target && enemy != lara_item && VonCroyAI.distance > 0x64000)
 				item->goal_anim_state = 2;
 			else if (VonCroy->reached_goal) {
-				if (VonCroyAI.distance > 0x4000 && enemy->flags && item->item_flags[2] != 6) {
+				if (VonCroyAI.distance > 0x4000 && node()->flags && item->item_flags[2] != 6) {
 					VonCroy->maximum_turn = 0;
 
 					if (VonCroyAI.ahead)
@@ -1073,9 +1191,9 @@ void VoncroyControl(int16_t item_number) {
 				}
 
 				if (lara.location > item->item_flags[3] || enemy && enemy->flags && (lara.locationPad == item->item_flags[3] ||
-				        VonCroyCutTracks[item->item_flags[3]] == -1 && lara.location == item->item_flags[3] && VonCroyLaraAI.distance < 0x900000)) {
-					if (enemy->flags > 32) {
-						switch (enemy->flags) {
+				        VonCroyTrackAt(item->item_flags[3]) == -1 && lara.location == item->item_flags[3] && VonCroyLaraAI.distance < 0x900000)) {
+					if (node()->flags > 32) {
+						switch (node()->flags) {
 							case 34:
 
 								if (lara.location > item->item_flags[3])
@@ -1100,7 +1218,8 @@ void VoncroyControl(int16_t item_number) {
 									item->goal_anim_state = 3;
 								else {
 									item->goal_anim_state = 34;
-									item->pos = enemy->pos;
+									if (enemy)   // log 1146: no node, no jump onto it
+										item->pos = enemy->pos;
 								}
 
 								break;
@@ -1113,10 +1232,10 @@ void VoncroyControl(int16_t item_number) {
 								ifl3 = 1;
 								break;
 						}
-					} else if (enemy->flags == 32)
+					} else if (node()->flags == 32)
 						ifl3 = -1;
 					else {
-						switch (enemy->flags) {
+						switch (node()->flags) {
 							case 0:
 								ifl3 = -1;
 								break;
@@ -1125,7 +1244,8 @@ void VoncroyControl(int16_t item_number) {
 								item->anim_number = objects[VON_CROY].anim_index + 37;
 								item->frame_number = anims[item->anim_number].frame_base;
 								item->current_anim_state = 29;
-								item->pos = enemy->pos;
+								if (enemy)   // log 1146: no node, no jump onto it
+									item->pos = enemy->pos;
 								ifl3 = 1;
 								break;
 
@@ -1134,7 +1254,8 @@ void VoncroyControl(int16_t item_number) {
 								item->frame_number = anims[item->anim_number].frame_base;
 								item->current_anim_state = 26;
 								VonCroy->LOT.is_jumping = true;
-								item->pos = enemy->pos;
+								if (enemy)   // log 1146: no node, no jump onto it
+									item->pos = enemy->pos;
 								ifl3 = 1;
 								break;
 
@@ -1158,7 +1279,8 @@ void VoncroyControl(int16_t item_number) {
 									item->goal_anim_state = 15;
 
 								VonCroy->LOT.is_jumping = true;
-								item->pos = enemy->pos;
+								if (enemy)   // log 1146: no node, no jump onto it
+									item->pos = enemy->pos;
 								ifl3 = 1;
 								break;
 						}
@@ -1225,12 +1347,12 @@ void VoncroyControl(int16_t item_number) {
 			else if (VonCroy->monkey_ahead)
 				item->goal_anim_state = 1;
 			else if (VonCroy->reached_goal) {
-				if (enemy->flags == 32)
+				if (node()->flags == 32)
 					ifl3 = -1;
 				else
 					item->goal_anim_state = 1;
 			} else if (!target || VonCroyAI.distance >= 0x200000 && (item->meshswap_meshbits & 0x40080 || VonCroyAI.distance >= 0x900000)) {
-				if (VonCroyAI.distance < 0x64000 && enemy->flags != 32)
+				if (VonCroyAI.distance < 0x64000 && node()->flags != 32)
 					item->goal_anim_state = 1;
 				else if (VonCroyAI.distance > 0x900000 && lara.location >= item->item_flags[3])
 					item->goal_anim_state = 3;
@@ -1259,17 +1381,18 @@ void VoncroyControl(int16_t item_number) {
 			else if (VonCroy->monkey_ahead)
 				item->goal_anim_state = 1;
 			else if (VonCroy->reached_goal) {
-				if (enemy->flags == 32)
+				if (node()->flags == 32)
 					ifl3 = -1;
 				else  if (VonCroyAI.distance >= HALF_BLOCK_SIZE)
 					item->goal_anim_state = 1;
-				else if (enemy->flags == 40) {
+				else if (node()->flags == 40) {
 					VonCroy->maximum_turn = 0;
-					item->pos.y_rot = enemy->pos.y_rot;
+					if (enemy)   // log 1146
+						item->pos.y_rot = enemy->pos.y_rot;
 					item->goal_anim_state = 16;
 					item->item_flags[2] = 6;
 				}
-			} else if (VonCroyAI.distance < 0x64000 && enemy->flags != 32 && enemy->flags != 40)
+			} else if (VonCroyAI.distance < 0x64000 && node()->flags != 32 && node()->flags != 40)
 				item->goal_anim_state = 1;
 
 			break;
@@ -1319,7 +1442,8 @@ void VoncroyControl(int16_t item_number) {
 		case 7:
 
 			if (item->frame_number == anims[item->anim_number].frame_base) {
-				item->pos = enemy->pos;
+				if (enemy)   // log 1146: no node, no jump onto it
+					item->pos = enemy->pos;
 
 				if (item->item_flags[3] == 6) {
 					VonCroy->maximum_turn = 0;
@@ -1350,7 +1474,8 @@ void VoncroyControl(int16_t item_number) {
 		case 20:
 
 			if (item->frame_number == anims[item->anim_number].frame_base)
-				item->pos = enemy->pos;
+				if (enemy)   // log 1146: no node, no jump onto it
+					item->pos = enemy->pos;
 			else if (item->frame_number == anims[item->anim_number].frame_base + 120)
 				ifl3 = -1;
 
@@ -1390,7 +1515,7 @@ void VoncroyControl(int16_t item_number) {
 			VonCroy->maximum_turn = 0;
 
 			if (item->item_flags[2])
-				CreatureYRot(&item->pos, enemy->pos.y_rot - item->pos.y_rot, HALF_BLOCK_SIZE);
+				CreatureYRot(&item->pos, node()->pos.y_rot - item->pos.y_rot, HALF_BLOCK_SIZE);
 			else
 				CreatureYRot(&item->pos, VonCroyLaraAI.angle, HALF_BLOCK_SIZE);
 
@@ -1483,7 +1608,7 @@ void VoncroyControl(int16_t item_number) {
 		case 36:
 		case 37:
 			VonCroy->maximum_turn = 0;
-			MoveCreature3DPos(&item->pos, &enemy->pos, 15, enemy->pos.y_rot - item->pos.y_rot, HALF_BLOCK_SIZE);
+			MoveCreature3DPos(&item->pos, &node()->pos, 15, node()->pos.y_rot - item->pos.y_rot, HALF_BLOCK_SIZE);
 			break;
 	}
 

@@ -13,16 +13,64 @@
 #include "savegame.h"
 #include "gameflow.h"
 #include "control.h"
+#include "trng/trng_flep_patches.h"
+#include "trng/trng_script_parser.h"
 
 #include "../tomb4/tomb4plus/t4plus_objects.h"
 #include "../tomb4/tomb4plus/t4plus_mirror.h"
+#include "trng/trng_tokyosu.h"
+#include "trng/trng_inventory.h"   // NGAmmoEjectShell
 
-static PISTOL_DEF PistolTable[4] = {
+static const PISTOL_DEF StockPistolTable[4] = {
 	{ T4PlusGetLaraSlotID, 0, 0, 0, 0 },
 	{ T4PlusGetPistolsAnimSlotID, 4, 5, 13, 24 },
 	{ T4PlusGetRevolverAnimSlotID, 7, 8, 15, 29 },
 	{ T4PlusGetUziAnimSlotID, 4, 5, 13, 24 }
 };
+
+// TRNG writes the four frames of the pistols', revolver's and uzis' entries
+// from the level's CUST_WEAPON record at every level load (DLL 0x100b989e:
+// FrameCounter, FrameMinRange, FrameToTakeWeapon, FrameMaxRange - log 948), so
+// the table is per level: NGApplyWeaponCustomization resets it to stock first.
+static PISTOL_DEF PistolTable[4] = {
+	StockPistolTable[0], StockPistolTable[1], StockPistolTable[2], StockPistolTable[3]
+};
+
+void ResetPistolTableFrames() {
+	for (int32_t i = 0; i < 4; i++)
+		PistolTable[i] = StockPistolTable[i];
+}
+
+void SetPistolTableFrames(int32_t weapon_type, int8_t draw1_anim2, int8_t draw1_anim, int8_t draw2_anim, int8_t recoil_anim) {
+	if (weapon_type < WEAPON_PISTOLS || weapon_type > WEAPON_UZI)
+		return;
+	PistolTable[weapon_type].Draw1Anim2 = draw1_anim2;
+	PistolTable[weapon_type].Draw1Anim = draw1_anim;
+	PistolTable[weapon_type].Draw2Anim = draw2_anim;
+	PistolTable[weapon_type].RecoilAnim = recoil_anim;
+}
+
+const PISTOL_DEF *GetPistolTableEntry(int32_t weapon_type) {
+	return (weapon_type >= 0 && weapon_type < 4) ? &PistolTable[weapon_type] : nullptr;
+}
+
+// The TRLE exe puts a holster mesh back for the PISTOLS only (0x42B7FF /
+// 0x42B83B): after the revolver or the uzis were drawn once the holsters stay
+// empty until the pistols have been out. TRNG repairs that (PatchBugHolsters),
+// and so does a TREP patch in Quest of Gold, Himalayan Mysteries and AoD Redux
+// (0x42B7D8); the decompilation is of a build that has the repair.
+//
+// The repair runs in EVERY game. Log 784 made it per game (plain TRLE exes:
+// Plain of Jars, Sanctuary got the empty holsters back); since
+// then an error of the original engine is corrected here, not
+// reproduced. T4P_DEBUG_STOCK_HOLSTERS=1 shows the exe's behaviour for a game
+// whose exe lacks the repair.
+static bool HolsterFix() {
+	if (T4P_GETENV("T4P_DEBUG_STOCK_HOLSTERS"))
+		return ng_script_is_trng || NGFlepExePatches()->holster_fix;
+
+	return true;
+}
 
 void undraw_pistol_mesh_left(int32_t weapon_type) {
 	if (weapon_type != WEAPON_REVOLVER) {
@@ -32,7 +80,7 @@ void undraw_pistol_mesh_left(int32_t weapon_type) {
 		// TRLE: prevent switching if we have removed the holsters
 		if (weapon_type == WEAPON_PISTOLS)
 			lara.holster = lara.holster != T4PlusGetLaraSlotID() ? T4PlusGetLaraHolstersPistolsSlotID() : T4PlusGetLaraSlotID();
-		else if (weapon_type == WEAPON_UZI)
+		else if (weapon_type == WEAPON_UZI && HolsterFix())
 			lara.holster = lara.holster != T4PlusGetLaraSlotID() ? T4PlusGetLaraHolstersUzisSlotID() : T4PlusGetLaraSlotID();
 	}
 }
@@ -44,9 +92,9 @@ void undraw_pistol_mesh_right(int32_t weapon_type) {
 	// TRLE: prevent switching if we have removed the holsters
 	if (weapon_type == WEAPON_PISTOLS)
 		lara.holster = lara.holster != T4PlusGetLaraSlotID() ? T4PlusGetLaraHolstersPistolsSlotID() : T4PlusGetLaraSlotID();
-	else if (weapon_type == WEAPON_UZI)
+	else if (weapon_type == WEAPON_UZI && HolsterFix())
 		lara.holster = lara.holster != T4PlusGetLaraSlotID() ? T4PlusGetLaraHolstersUzisSlotID () : T4PlusGetLaraSlotID();
-	else if (weapon_type == WEAPON_REVOLVER)
+	else if (weapon_type == WEAPON_REVOLVER && HolsterFix())
 		lara.holster = lara.holster != T4PlusGetLaraSlotID() ? T4PlusGetLaraHolstersRevolverSlotID() : T4PlusGetLaraSlotID();
 }
 
@@ -184,9 +232,9 @@ void undraw_pistols(int32_t weapon_type) {
 	}
 
 	if (!(input & IN_LOOK)) {
-		lara.head_x_rot = (lara.left_arm.x_rot + lara.right_arm.x_rot) >> 2;
+		lara.head_x_rot = (lara.left_arm.x_rot + lara.right_arm.x_rot) / 4;
 		lara.torso_x_rot = lara.head_x_rot;
-		lara.head_y_rot = (lara.left_arm.y_rot + lara.right_arm.y_rot) >> 2;
+		lara.head_y_rot = (lara.left_arm.y_rot + lara.right_arm.y_rot) / 4;
 		lara.torso_y_rot = lara.head_y_rot;
 	}
 }
@@ -262,17 +310,19 @@ void AnimatePistols(int32_t weapon_type) {
 		if (lara.right_arm.frame_number >= 0 && lara.right_arm.frame_number < p->Draw1Anim2)
 			anir++;
 		else if (lara.right_arm.frame_number == p->Draw1Anim2) {
-			if (input & IN_ACTION) {
+			// A shot held back (CUST_WEAPON, log 1223) leaves the arm aiming at this frame.
+			if (input & IN_ACTION && !NGWeaponShotHeldBack()) {
 				if (weapon_type != WEAPON_REVOLVER) {
 					angles[0] = lara.right_arm.y_rot + lara_item->pos.y_rot;
 					angles[1] = lara.right_arm.x_rot;
 
 					if (FireWeapon(weapon_type, lara.target, lara_item, angles)) {
-						SmokeCountR = 28;
+						SmokeCountR = NGFlepExePatches()->gun_smoke_right;   // 28; a Customizer constant (log 745)
 						SmokeWeapon = weapon_type;
 						TriggerGunShell(1, GUNSHELL, weapon_type);
 						lara.right_arm.flash_gun = winfo->flash_time;
-						SoundEffect(SFX_EXPLOSION1, &lara_item->pos, 0x2000000 | SFX_SETPITCH);
+						if (!NGFlepExePatches()->no_shot_thump_right)   // FLEP "Disable add-on gun sound" (log 741)
+							SoundEffect(SFX_EXPLOSION1, &lara_item->pos, 0x2000000 | SFX_SETPITCH);
 						SoundEffect(winfo->sample_num, &lara_item->pos, SFX_DEFAULT);
 						sound_already = 1;
 
@@ -281,6 +331,11 @@ void AnimatePistols(int32_t weapon_type) {
 
 						savegame.Game.AmmoUsed++;
 					}
+				} else {
+					// TRNG's numeric patch 0xF7 (0x42BC87): the revolver throws a shell
+					// if its ammunition's AMMO_ flags say so (The Goddess of Time, Mists
+					// of Avalon) - log 1056.
+					NGAmmoEjectShell(weapon_type);
 				}
 
 				anir = p->RecoilAnim;
@@ -318,24 +373,28 @@ void AnimatePistols(int32_t weapon_type) {
 		if (lara.left_arm.frame_number >= 0 && lara.left_arm.frame_number < p->Draw1Anim2)
 			anil++;
 		else if (lara.left_arm.frame_number == p->Draw1Anim2) {
-			if (input & IN_ACTION) {
+			if (input & IN_ACTION && !NGWeaponShotHeldBack()) {
 				angles[0] = lara.left_arm.y_rot + lara_item->pos.y_rot;
 				angles[1] = lara.left_arm.x_rot;
 
 				if (FireWeapon(weapon_type, lara.target, lara_item, angles)) {
 					if (weapon_type == WEAPON_REVOLVER) {
-						SmokeCountR = 28;
+						SmokeCountR = NGFlepExePatches()->gun_smoke_revolver;
 						SmokeWeapon = WEAPON_REVOLVER;
 						lara.right_arm.flash_gun = winfo->flash_time;
 					} else {
-						SmokeCountL = 28;
+						SmokeCountL = NGFlepExePatches()->gun_smoke_left;
 						SmokeWeapon = weapon_type;
 						TriggerGunShell(0, GUNSHELL, weapon_type);
 						lara.left_arm.flash_gun = winfo->flash_time;
 					}
 
 					if (!sound_already) {
-						SoundEffect(SFX_EXPLOSION1, &lara_item->pos, 0x2000000 | SFX_SETPITCH);
+						// TREP (0x42BF09, log 795): a right-hand pistol shell here.
+						if (NGFlepExePatches()->trep_extra_gun_shell)
+							TriggerGunShell(1, GUNSHELL, WEAPON_PISTOLS);
+						if (!NGFlepExePatches()->no_shot_thump_left)
+							SoundEffect(SFX_EXPLOSION1, &lara_item->pos, 0x2000000 | SFX_SETPITCH);
 						SoundEffect(winfo->sample_num, &lara_item->pos, SFX_DEFAULT);
 					}
 
@@ -382,33 +441,38 @@ void PistolHandler(int32_t weapon_type) {
 	int32_t r, g, b;
 
 	winfo = &weapons[weapon_type];
-	LaraGetNewTarget(winfo);
 
-	if (input & IN_ACTION)
-		LaraTargetInfo(winfo);
+	// Plugin_ObjectHelper patches these two lines (exe 0x42b866 / 0x428bd6)
+	// and hands them to Plugin_TokyoSU, whose target-lock option replaces them.
+	if (!NGTokyoSUWeaponTargeting(winfo)) {
+		LaraGetNewTarget(winfo);
+
+		if (input & IN_ACTION)
+			LaraTargetInfo(winfo);
+	}
 
 	AimWeapon(winfo, &lara.left_arm);
 	AimWeapon(winfo, &lara.right_arm);
 
 	if (lara.left_arm.lock && lara.right_arm.lock) {
-		lara.torso_y_rot = (lara.left_arm.y_rot + lara.right_arm.y_rot) >> 2;
-		lara.torso_x_rot = (lara.left_arm.x_rot + lara.right_arm.x_rot) >> 2;
+		lara.torso_y_rot = (lara.left_arm.y_rot + lara.right_arm.y_rot) / 4;
+		lara.torso_x_rot = (lara.left_arm.x_rot + lara.right_arm.x_rot) / 4;
 
 		if (camera.old_type != LOOK_CAMERA) {
 			lara.head_y_rot = lara.torso_y_rot;
 			lara.head_x_rot = lara.torso_x_rot;
 		}
 	} else if (lara.left_arm.lock && !lara.right_arm.lock) {
-		lara.torso_y_rot = lara.left_arm.y_rot >> 1;
-		lara.torso_x_rot = lara.left_arm.x_rot >> 1;
+		lara.torso_y_rot = lara.left_arm.y_rot / 2;
+		lara.torso_x_rot = lara.left_arm.x_rot / 2;
 
 		if (camera.old_type != LOOK_CAMERA) {
 			lara.head_y_rot = lara.torso_y_rot;
 			lara.head_x_rot = lara.torso_x_rot;
 		}
 	} else if (!lara.left_arm.lock && lara.right_arm.lock) {
-		lara.torso_y_rot = lara.right_arm.y_rot >> 1;
-		lara.torso_x_rot = lara.right_arm.x_rot >> 1;
+		lara.torso_y_rot = lara.right_arm.y_rot / 2;
+		lara.torso_x_rot = lara.right_arm.x_rot / 2;
 
 		if (camera.old_type != LOOK_CAMERA) {
 			lara.head_y_rot = lara.torso_y_rot;
@@ -428,17 +492,17 @@ void PistolHandler(int32_t weapon_type) {
 		else
 			GetLaraJointPos(&pos, LMX_HAND_L);
 
-		r = (GetRandomControl() & 0x3F) + 192;
-		g = (GetRandomControl() & 0x1F) + 128;
 		b = GetRandomControl() & 0x3F;
+		g = (GetRandomControl() & 0x1F) + 128;
+		r = (GetRandomControl() & 0x3F) + 192;
 
-		TriggerDynamic(pos.x, pos.y, pos.z, 10, r, g, b);
+		TriggerDynamic(pos.x, pos.y, pos.z, NGFlepExePatches()->pistols_flash_light, r, g, b);   // 10 (0x42BA4F)
 
 		for (int32_t i = 0; i < t4p_mirror_count; i++) {
 			if (lara_item->room_number == t4p_mirror_info[i].mirror_room) {
 				PHD_VECTOR mirrored_pos = T4PMirrorVectorOnPlane(&t4p_mirror_info[i], pos);
 
-				TriggerDynamic(mirrored_pos.x, mirrored_pos.y, mirrored_pos.z, 10, r, g, b);
+				TriggerDynamic(mirrored_pos.x, mirrored_pos.y, mirrored_pos.z, NGFlepExePatches()->pistols_flash_light, r, g, b);
 			}
 		}
 	}

@@ -12,6 +12,8 @@ struct LARA_TIGHTROPE_EXTRASTATE {
 	uint8_t TightRopeOnCount;
 	uint8_t TightRopeOff;
 	uint8_t TightRopeFall;
+	uint8_t NoKeys;   // TRNG 0x101933d8: Left / Right are hidden until the next rope
+	int16_t Ocb;      // TRNG 0x101933da: the rope's OCB when Lara stepped on
 };
 
 extern LARA_TIGHTROPE_EXTRASTATE lara_tightrope_extrastate;

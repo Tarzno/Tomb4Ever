@@ -16,6 +16,7 @@
 #include "../../gameflow.h"
 #include "../../../tomb4/mod_config.h"
 #include "../../../specific/3dmath.h"
+#include "../../trng/trng_flep_patches.h"
 
 static BITE_INFO AGOffsets = { 0, 0, 0, 8 };
 
@@ -106,6 +107,18 @@ void AutogunControl(int16_t item_number) {
 	if (!autogun)
 		return;
 
+	// TEMP DEBUG (Kitten3 door-cutscene "frozen mercenary" repro): the level
+	// reskins SENTRY_GUN, so whether this control's joint sweep/fire actually
+	// happens - and renders - is the question under test.
+	if (T4P_GETENV("T4P_DEBUG_SENTRY") && !(GlobalCounter % 30)) {
+		fprintf(stderr, "SENTRY: gc=%u item=%d ocb=%d iflags=[%d,%d,%d] joints=[%d,%d,%d,%d] mesh_bits=%#x\n",
+		        (uint32_t)GlobalCounter, item_number, item->trigger_flags,
+		        item->item_flags[0], item->item_flags[1], item->item_flags[2],
+		        autogun->joint_rotation[0], autogun->joint_rotation[1],
+		        autogun->joint_rotation[2], autogun->joint_rotation[3], item->mesh_bits);
+		fflush(stderr);
+	}
+
 	if (!(item->mesh_bits & 0x40)) {
 		ExplodingDeath2(item_number, -1, 257);
 		DisableBaddieAI(item_number);
@@ -147,7 +160,8 @@ void AutogunControl(int16_t item_number) {
 				info.ahead = 0;
 
 			if (Targetable(item, &info) && info.distance < 0x5100000) {
-				if (!have_i_got_object(PUZZLE_ITEM5) && !item->item_flags[0]) {
+				// FLEP "Disable harmless Sentry Gun behaviour" (0x43F1E3, log 743) drops the item test.
+				if ((NGFlepExePatches()->sentry_ignores_puzzle_item || !have_i_got_object(PUZZLE_ITEM5)) && !item->item_flags[0]) {
 					if (info.distance > 0x400000 || get_game_mod_level_creature_info(gfCurrentLevel)->disable_sentry_flame_attack) {
 						item->item_flags[0] = 2;
 						ShotLara(item, &info, &AGOffsets, autogun->joint_rotation[0], mod_object_customization->damage_1);
@@ -162,7 +176,8 @@ void AutogunControl(int16_t item_number) {
 					}
 				}
 
-				ang += info.angle - autogun->joint_rotation[0];
+				// 16 bits, as the exe: else it turns the long way round (log 1054).
+				ang = int16_t(ang + info.angle - autogun->joint_rotation[0]);
 
 				if (ang > DEGREES_TO_ROTATION(10))
 					ang = DEGREES_TO_ROTATION(10);

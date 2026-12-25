@@ -1,4 +1,5 @@
 #include "../tomb4/pch.h"
+#include "trng/trng_automaticfov.h"
 #include "deltapak.h"
 #include "tomb4fx.h"
 #include "lara_states.h"
@@ -126,6 +127,15 @@ void handle_cutseq_triggering(int32_t name) {
 	if (!cutseq_num)
 		return;
 
+	// No cutseq.pak: Load_and_Init_Cutseq would read through a NULL pointer
+	// (so would the exe). Drop the request (log 785).
+	if (!cutseqpakPtr) {
+		Log(1, "handle_cutseq_triggering: cutscene %d asked for, but the game ships no cutseq.pak - dropped", cutseq_num);
+		cutseq_num = 0;
+		cutseq_trig = 0;
+		return;
+	}
+
 	if (!cutseq_trig) {
 		if ((lara.gun_status != LG_NO_ARMS || lara.gun_type == WEAPON_FLARE) && cutseq_num != 27 &&
 		        (lara.gun_type == WEAPON_FLARE || lara.gun_status != LG_HANDS_BUSY))
@@ -189,6 +199,7 @@ void handle_cutseq_triggering(int32_t name) {
 				if (gfCurrentLevel)
 					S_CDStop();
 
+				SpotCamFinishCut();   // before the cutscene takes camera and lens (log 1213)
 				goin = cutseq_num;
 				numnailed = 0;
 				GLOBAL_oldcamtype = camera.type;
@@ -264,6 +275,10 @@ void handle_cutseq_triggering(int32_t name) {
 			    (get_game_mod_global_info()->tr_times_exclusive && (cutseq_id == 31)) ||
 			    (!get_game_mod_global_info()->tr_times_exclusive && ((cutseq_id == 9 || cutseq_id == 11 || cutseq_id == 15 || cutseq_id == 23)))
 			) {
+				// TEMP DEBUG (Kitten Adventure level-1-does-not-advance repro)
+				fprintf(stderr, "CUTSEQ_FINISH: gc=%u cutseq_id=%d gfCurrentLevel=%d -> gfLevelComplete=%d\n",
+				        (uint32_t)GlobalCounter, cutseq_id, gfCurrentLevel, gfCurrentLevel + 1);
+				fflush(stderr);
 				gfLevelComplete = gfCurrentLevel + 1;
 				if (get_game_mod_global_info()->tr_times_exclusive) {
 					skipped_level = 1;
@@ -272,7 +287,7 @@ void handle_cutseq_triggering(int32_t name) {
 				cutseq_num = 0;
 				GLOBAL_playing_cutseq = 0;
 				cutseq_trig = 0;
-				AlterFOV(DEGREES_TO_ROTATION(DEFAULT_FOV));
+				AlterFOV(NGAutomaticFovNormal());
 				ScreenFade = 0;
 				dScreenFade = 0;
 				ScreenFadeBack = 0;
@@ -288,7 +303,7 @@ void handle_cutseq_triggering(int32_t name) {
 				if (gfCurrentLevel)
 					SetFadeClip(0, 1);
 
-				AlterFOV(DEGREES_TO_ROTATION(DEFAULT_FOV));
+				AlterFOV(NGAutomaticFovNormal());
 
 				if (gfCurrentLevel)
 					S_CDPlay(CurrentAtmosphere, 1);
@@ -480,26 +495,7 @@ void fix_lara_for_cutseq() {
 	Rich_CalcLaraMatrices_Normal(temp_rotation_buffer, bone, 1);
 	phd_PopMatrix();
 
-	switch (get_game_mod_level_lara_info(gfCurrentLevel)->hair_type) {
-		case LARA_HAIR_TYPE_DEFAULT: {
-			if (gfLevelFlags & GF_YOUNGLARA) {
-				HairControl(false, LARA_HAIR_UPDATE_TYPE_PIGTAILS_LEFT, temp_rotation_buffer);
-				HairControl(false, LARA_HAIR_UPDATE_TYPE_PIGTAILS_RIGHT, temp_rotation_buffer);
-			} else {
-				HairControl(false, LARA_HAIR_UPDATE_TYPE_BRAID, temp_rotation_buffer);
-			}
-			break;
-		}
-		case LARA_HAIR_TYPE_BRAID: {
-			HairControl(false, LARA_HAIR_UPDATE_TYPE_BRAID, temp_rotation_buffer);
-			break;
-		}
-		case LARA_HAIR_TYPE_PIGTAILS: {
-			HairControl(false, LARA_HAIR_UPDATE_TYPE_PIGTAILS_LEFT, temp_rotation_buffer);
-			HairControl(false, LARA_HAIR_UPDATE_TYPE_PIGTAILS_RIGHT, temp_rotation_buffer);
-			break;
-		}
-	}
+	ControlLaraHair(temp_rotation_buffer);
 
 	if (cutseq_num == 12)
 		GLaraShadowframe = cutseq_jeep_shadow_bbox;

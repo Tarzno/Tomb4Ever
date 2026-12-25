@@ -1,4 +1,5 @@
 #include "../tomb4/pch.h"
+#include "trng/trng_flep_weapons.h"
 #include "tomb4fx.h"
 #include "../specific/function_stubs.h"
 #include "draw.h"
@@ -15,6 +16,8 @@
 #include "effects.h"
 #include "lara.h"
 #include "gameflow.h"
+#include "trng/trng_flep_patches.h"
+#include "trng/trng_script_parser.h"
 
 #include "../tomb4/mod_config.h"
 #include "../tomb4/tomb4plus/t4plus_objects.h"
@@ -134,6 +137,13 @@ int32_t ExplodingDeath2(int16_t item_number, int32_t mesh_bits, int16_t Flags) {
 
 	item = &items[item_number];
 	obj = &objects[item->object_number];
+	// FLEP's vertex shader (log 898): the stamp is this item's slot (0x43A051),
+	// and each body part carries it with its mesh number in `counter`
+	// (0x43A152 / 0x43A389) - so DrawEffect gives the part the subject of the
+	// mesh it was, and its debris the stamp (ExplodeFX).
+	const bool vs_stamps = NGFlepExePatches()->vertex_shader_base;
+	if (vs_stamps)
+		ng_flep_vs.stamp = (int16_t)(item->object_number & 0x3FF);
 	frame = GetBestFrame(item);
 	phd_PushUnitMatrix();
 	phd_SetTrans(0, 0, 0);
@@ -157,6 +167,8 @@ int32_t ExplodingDeath2(int16_t item_number, int32_t mesh_bits, int16_t Flags) {
 			if (fx_number != NO_ITEM) {
 				fx = &effects[fx_number];
 				fx->pos.x_pos = item->pos.x_pos + (int32_t)mMXPtr[M03];
+				if (vs_stamps)
+					fx->counter = ng_flep_vs.stamp;   // mesh 0
 				fx->pos.y_pos = item->pos.y_pos + (int32_t)mMXPtr[M13];
 				fx->pos.z_pos = item->pos.z_pos + (int32_t)mMXPtr[M23];
 				fx->room_number = item->room_number;
@@ -224,6 +236,8 @@ int32_t ExplodingDeath2(int16_t item_number, int32_t mesh_bits, int16_t Flags) {
 			if (fx_number != NO_ITEM) {
 				fx = &effects[fx_number];
 				fx->pos.x_pos = item->pos.x_pos + (int32_t)mMXPtr[M03];
+				if (vs_stamps)
+					fx->counter = (int16_t)(uint16_t)(((uint32_t)i << 10) | (uint16_t)ng_flep_vs.stamp);
 				fx->pos.y_pos = item->pos.y_pos + (int32_t)mMXPtr[M13];
 				fx->pos.z_pos = item->pos.z_pos + (int32_t)mMXPtr[M23];
 				fx->room_number = item->room_number;
@@ -272,6 +286,7 @@ void DrawGunshells() {
 
 		if (p->counter) {
 			obj = &objects[p->object_number];
+			NGFlepVSSubject(p->object_number, 0);   // FLEP's vertex shader subject, 0x438FBE (log 898)
 			phd_PushMatrix();
 			phd_TranslateAbs(p->pos.x_pos, p->pos.y_pos, p->pos.z_pos);
 			phd_RotYXZ(p->pos.y_rot, p->pos.x_rot, p->pos.z_rot);
@@ -346,13 +361,14 @@ void TriggerGunSmoke(int32_t x, int32_t y, int32_t z, int32_t xVel, int32_t yVel
 		sptr->dSize = size;
 	}
 
-	sptr->mirror = gfLevelFlags & GF_MIRROR && lara_item->room_number == gfMirrorRoom;
+	sptr->mirror = gfLevelFlags & GF_MIRROR && lara_item->room_number == gfMirrorRoom && !T4PScriptMirrorIsOff();
 }
 
 void LaraBubbles(ITEM_INFO* item) {
 	PHD_VECTOR pos;
 
-	SoundEffect(SFX_LARA_BUBBLES, &item->pos, SFX_WATER);
+	if (!NGDisableMissingSounds())   // Customize=CUST_DISABLE_MISSING_SOUNDS (log 802)
+		SoundEffect(SFX_LARA_BUBBLES, &item->pos, SFX_WATER);
 	pos.x = 0;
 	pos.y = -4;
 	pos.z = 64;
@@ -554,6 +570,9 @@ void TriggerGlobalFireSmoke() {
 	} else
 		sptr->Flags = SF_NONE;
 
+	if (NGFlepExePatches()->fire_smoke_dark)   // 0x437CB0 -> 0x84D9A0 (log 1323): S_DrawFireSparks draws it dark
+		sptr->Flags |= 1;
+
 	sptr->Gravity = -16 - (GetRandomControl() & 0xF);
 	sptr->MaxYvel = -8 - (GetRandomControl() & 7);
 	sptr->dSize = (GetRandomControl() & 0x7F) + 128;
@@ -643,10 +662,17 @@ void UpdateFireSparks() {
 	}
 }
 
+// tomb4.exe keeps 32 fires (0x437F52 `cmp ecx,20h`); TRNG's DLL writes 127
+// there at start-up (Tomb4PatchedCode.txt) and so do the exes of AoD Redux and
+// Himalayan Mysteries. The 33rd AddFire of a frame is dropped by stock (log 785).
+static int32_t FireLimit() {
+	return ng_script_is_trng ? MAX_FIRES : NGFlepExePatches()->max_fires;
+}
+
 void ClearFires() {
 	FIRE_LIST* fire;
 
-	for (int32_t i = 0; i < MAX_FIRES; i++) {
+	for (int32_t i = 0; i < FireLimit(); i++) {
 		fire = &fires[i];
 		fire->on = 0;
 	}
@@ -655,7 +681,7 @@ void ClearFires() {
 void AddFire(int32_t x, int32_t y, int32_t z, int32_t size, int16_t room_number, int16_t fade) {
 	FIRE_LIST* fire;
 
-	for (int32_t i = 0; i < MAX_FIRES; i++) {
+	for (int32_t i = 0; i < FireLimit(); i++) {
 		fire = &fires[i];
 
 		if (fire->on)
@@ -683,16 +709,20 @@ void S_DrawFires() {
 
 	bounds = (int16_t*)&tsv_buffer[0];
 
-	for (int32_t i = 0; i < MAX_FIRES; i++) {
+	for (int32_t i = 0; i < FireLimit(); i++) {
 		fire = &fires[i];
 
 		if (!fire->on)
 			continue;
 
+		// tomb4 0x437FAA: `sub al,2; neg al; sbb eax,eax; and al,0x80; add eax,0x100` - EAX is 0 or -1
+		// after sbb, so a fire of any other size gets -128 + 0x100 = 128; upstream's decompilation
+		// read 0x80 + 0x100 = 384 (the twin test, log 1075). The box only decides whether the fire
+		// is looked at.
 		if (fire->size == 2)
 			size = CLICK_SIZE;
 		else
-			size = (CLICK_SIZE + HALF_CLICK_SIZE);
+			size = HALF_CLICK_SIZE;
 
 		bounds[0] = -size;
 		bounds[1] = size;
@@ -885,12 +915,50 @@ void DrawWeaponMissile(ITEM_INFO* item) {
 	phd_PutPolygons_train(meshes[objects[item->object_number].mesh_index], 0);
 	phd_PopMatrix();
 
-	if (gfLevelFlags & GF_MIRROR && item->room_number == gfMirrorRoom) {
+	if (ng_script_is_trng) {
+		// TRNG's patch 0x33 (exe 0x43B02C; 1.2.2.6 0x100a2343, 1.3.0.7 0x100d4918):
+		// an image in EVERY mirror of the missile's room - the script's Mirror= and
+		// each MirrorEffect= - turned as a reflection. The exe draws one, in the
+		// Mirror= room only, with the missile's own rotation (log 1063).
+		for (int32_t i = T4PNextMirrorOfRoom(item->room_number, 0); i >= 0; i = T4PNextMirrorOfRoom(item->room_number, i + 1)) {
+			const PHD_3DPOS image = T4PMirrorObjectOnPlane(&t4p_mirror_info[i], item->pos);
+			phd_PushMatrix();
+			phd_TranslateAbs(image.x_pos, image.y_pos, image.z_pos);
+			phd_RotYXZ(image.y_rot, image.x_rot, image.z_rot);
+			phd_PutPolygons_train(meshes[objects[item->object_number].mesh_index], 0);
+			phd_PopMatrix();
+
+			// T4P_DEBUG_MIRROR_IMAGES=1: each image of a flying grenade or bolt,
+			// every 4th frame - the missile, the mirror, where and how the image is drawn.
+			if (T4P_GETENV("T4P_DEBUG_MIRROR_IMAGES") && !(GlobalCounter & 3)) {
+				fprintf(stderr, "MIRROR_IMAGES: gc=%u missile item %d slot %d room %d at %d,%d,%d rot %d,%d,%d -> mirror %d (dir %d, plane %d) image %d,%d,%d rot %d,%d,%d\n",
+				        (uint32_t)GlobalCounter, int32_t(item - items), (int32_t)item->object_number, (int32_t)item->room_number,
+				        item->pos.x_pos, item->pos.y_pos, item->pos.z_pos, (int32_t)item->pos.x_rot, (int32_t)item->pos.y_rot,
+				        (int32_t)item->pos.z_rot, i, (int32_t)t4p_mirror_info[i].direction, t4p_mirror_info[i].pivot_point,
+				        image.x_pos, image.y_pos, image.z_pos, (int32_t)image.x_rot, (int32_t)image.y_rot, (int32_t)image.z_rot);
+				fflush(stderr);
+			}
+		}
+	} else if (gfLevelFlags & GF_MIRROR && item->room_number == gfMirrorRoom) {
+		// The exe's image: one, in the script Mirror='s room, across its z plane.
+		// Turned as a reflection (heading 0x8000 - y, as TRNG turns it) - the
+		// port's ruling, log 1064; the exe keeps the missile's own heading
+		// (T4P_DEBUG_MIRROR_UNTURNED=1).
+		const int16_t image_y_rot = T4PMirrorTurnsObjectImages() ? (int16_t)(0x8000 - item->pos.y_rot) : item->pos.y_rot;
 		phd_PushMatrix();
 		phd_TranslateAbs(item->pos.x_pos, item->pos.y_pos, 2 * gfMirrorZPlane - item->pos.z_pos);
-		phd_RotYXZ(item->pos.y_rot, item->pos.x_rot, item->pos.z_rot);
+		phd_RotYXZ(image_y_rot, item->pos.x_rot, item->pos.z_rot);
 		phd_PutPolygons_train(meshes[objects[item->object_number].mesh_index], 0);
 		phd_PopMatrix();
+
+		if (T4P_GETENV("T4P_DEBUG_MIRROR_IMAGES") && !(GlobalCounter & 3)) {
+			fprintf(stderr, "MIRROR_IMAGES: gc=%u missile item %d slot %d room %d at %d,%d,%d rot %d,%d,%d -> exe mirror (dir 2, plane %d) image %d,%d,%d rot %d,%d,%d\n",
+			        (uint32_t)GlobalCounter, int32_t(item - items), (int32_t)item->object_number, (int32_t)item->room_number,
+			        item->pos.x_pos, item->pos.y_pos, item->pos.z_pos, (int32_t)item->pos.x_rot, (int32_t)item->pos.y_rot,
+			        (int32_t)item->pos.z_rot, gfMirrorZPlane, item->pos.x_pos, item->pos.y_pos, 2 * gfMirrorZPlane - item->pos.z_pos,
+			        (int32_t)item->pos.x_rot, (int32_t)image_y_rot, (int32_t)item->pos.z_rot);
+			fflush(stderr);
+		}
 	}
 }
 
@@ -954,6 +1022,27 @@ void TriggerGunShell(int16_t leftright, int16_t objnum, int32_t weapon) {
 				break;
 
 			case WEAPON_SHOTGUN:
+				pos.x = 16;
+				pos.y = 114;
+				pos.z = 32;
+				break;
+
+			case WEAPON_CROSSBOW:
+				// FLEP's HK (log 753): the patch's stub at 0x438B4E, behind a `jne`
+				// of the exe's that TRNG takes out (below).
+				if (NGFlepExePatches()->hk_gun) {
+					pos.x = 16;
+					pos.y = 114;
+					pos.z = 96;
+					break;
+				}
+				[[fallthrough]];
+
+			default:
+				// tomb4 leaves the place unset for any other weapon (its own calls
+				// name none). TRNG takes the `jne` at 0x438B3C out - the shells its
+				// AMMO_ flags ask for, the revolver's say, start at the shotgun's
+				// place (log 1056).
 				pos.x = 16;
 				pos.y = 114;
 				pos.z = 32;
@@ -1146,7 +1235,9 @@ void TriggerGunflash(SVECTOR* pos) {
 
 	flash = &Gunflashes[num];
 	phd_TranslateRel(pos->x, pos->y, pos->z);
-	phd_RotX(-0x4000);
+	// 0x4394A1 `push 0FFFFC004h`: -16380, not the -16384 the decompiled build
+	// has. FLEP's HK turns its flash by -14560 (stub 0x84C955).
+	phd_RotX((NGFlepExePatches()->hk_gun && lara.gun_type == WEAPON_CROSSBOW) ? -14560 : -16380);
 	flash->mx[M00] = mMXPtr[M00];
 	flash->mx[M01] = mMXPtr[M01];
 	flash->mx[M02] = mMXPtr[M02];
@@ -1167,9 +1258,11 @@ void SetGunFlash(int16_t weapon) {
 
 	switch (weapon) {
 		case WEAPON_REVOLVER:
+			// The TRLE exe (0x439526): 215 / 65. The decompiled build had the
+			// uzi's 190 / 50 here (log 741).
 			pos.x = 0;
-			pos.y = 190;
-			pos.z = 50;
+			pos.y = 215;
+			pos.z = 65;
 			break;
 
 		case WEAPON_UZI:
@@ -1179,8 +1272,26 @@ void SetGunFlash(int16_t weapon) {
 			break;
 
 		case WEAPON_SHOTGUN:
-		case WEAPON_GRENADE:
+			// FLEP "Enable Shotgun Gunflash" (log 741): a flash mesh at the game's
+			// own position. Stock: none.
+			if (!NGFlepExePatches()->shotgun_gunflash)
+				return;
+			pos.x = 0;
+			pos.y = NGFlepExePatches()->shotgun_gunflash_y;
+			pos.z = NGFlepExePatches()->shotgun_gunflash_z;
+			break;
+
 		case WEAPON_CROSSBOW:
+			// FLEP's HK (log 753): the crossbow's entry of the jump table
+			// (0x43957C) leads to a stub with its own flash position.
+			if (!NGFlepExePatches()->hk_gun)
+				return;
+			pos.x = 0;
+			pos.y = 300;
+			pos.z = 92;
+			break;
+
+		case WEAPON_GRENADE:
 		case WEAPON_FLARE:
 			return;
 
@@ -1229,8 +1340,11 @@ void DrawGunflashes() {
 		mMXPtr[M22] = flash->mx[M22];
 		mMXPtr[M23] = flash->mx[M23];
 		phd_RotZ(int16_t(GetRandomDraw() << 1));
+		NGFlepVSSubject(GUN_FLASH, 0);   // FLEP's vertex shader subject, 0x439691 (log 898) - GUN_FLASH also with the HK
 		GlobalAmbient = 0xFF2F2F00;
-		phd_PutPolygons(meshes[objects[GUN_FLASH].mesh_index], -1);
+		// 0x439685: with FLEP's HK in hand the flash is the mesh of the
+		// record's gun flash slot (get_gunflash_slot).
+		phd_PutPolygons(meshes[objects[(NGFlepExePatches()->hk_gun && lara.gun_type == WEAPON_CROSSBOW) ? NGFlepHKConfig()->gunflash_slot : GUN_FLASH].mesh_index], -1);
 		flash->on = 0;
 	}
 
@@ -1347,7 +1461,7 @@ void TriggerBlood(int32_t x, int32_t y, int32_t z, int32_t angle, int32_t num) {
 		bptr->sShade = 0;
 		bptr->ColFadeSpeed = 4;
 		bptr->FadeToBlack = 8;
-		bptr->dShade = (GetRandomControl() & 0x3F) + BLOOD_INTENSITY; // Modifiable value?
+		bptr->dShade = (GetRandomControl() & 0x3F) + NGFlepExePatches()->blood_intensity;   // 48 (0x43891B) // Modifiable value?
 		bptr->Life = (GetRandomControl() & 7) + BLOOD_LIFETIME; // Modifiable value?
 		bptr->sLife = bptr->Life;
 		bptr->x = (GetRandomControl() & 0x1F) + x - 16;
@@ -1373,7 +1487,7 @@ void TriggerBlood(int32_t x, int32_t y, int32_t z, int32_t angle, int32_t num) {
 			bptr->RotAdd = (GetRandomControl() & 0x3F) + 64;
 
 		bptr->Gravity = (GetRandomControl() & 0x1F) + 31;
-		size = (GetRandomControl() & 7) + BLOOD_SIZE; // Modifiable value?
+		size = (GetRandomControl() & 7) + NGFlepExePatches()->blood_size;   // 8 (0x438A16) // Modifiable value?
 		bptr->sSize = size;
 		bptr->Size = size;
 		bptr->dSize = size >> 2;
@@ -1387,9 +1501,16 @@ int32_t GetFreeBubble() {
 	free = next_bubble;
 	bubble = &Bubbles[next_bubble];
 
-	for (int32_t i = 0; i < MAX_BUBBLES; i++) {
+	// FLEP "Remap bubble array": 40 in stock, the game's own count with the
+	// patch (log 741).
+	const int32_t max_bubbles = NGFlepExePatches()->max_bubbles;
+
+	if (free >= max_bubbles)
+		free = 0, bubble = &Bubbles[0];
+
+	for (int32_t i = 0; i < max_bubbles; i++) {
 		if (bubble->size) {
-			if (free == MAX_BUBBLES - 1) {
+			if (free == max_bubbles - 1) {
 				bubble = &Bubbles[0];
 				free = 0;
 			} else {
@@ -1399,7 +1520,7 @@ int32_t GetFreeBubble() {
 		} else {
 			next_bubble = free + 1;
 
-			if (next_bubble >= MAX_BUBBLES)
+			if (next_bubble >= max_bubbles)
 				next_bubble = 0;
 
 			return free;
@@ -1408,7 +1529,7 @@ int32_t GetFreeBubble() {
 
 	next_bubble = free + 1;
 
-	if (next_bubble >= MAX_BUBBLES)
+	if (next_bubble >= max_bubbles)
 		next_bubble = 0;
 
 	return free;
@@ -1444,7 +1565,7 @@ void UpdateBubbles() {
 	int32_t h, c;
 	int16_t room_number;
 
-	for (int32_t i = 0; i < MAX_BUBBLES; i++) {
+	for (int32_t i = 0; i < NGFlepExePatches()->max_bubbles; i++) {
 		bubble = &Bubbles[i];
 
 		if (!bubble->size)
@@ -1529,7 +1650,7 @@ void TriggerLaraDrips() {
 		return;
 
 	for (int32_t i = 14; i > 0; i--) {
-		if (lara.wet[i] && !LaraNodeUnderwater[i] && (GetRandomControl() & 0x1FF) < lara.wet[i]) {
+		if (lara.wet[i] && !LaraNodeUnderwater[i] && !LaraNodeInRain[i] && (GetRandomControl() & 0x1FF) < lara.wet[i]) {
 			pos.x = (GetRandomControl() & 0x1F) - 16;
 			pos.y = (GetRandomControl() & 0xF) + 16;
 			pos.z = (GetRandomControl() & 0x1F) - 16;
@@ -1665,7 +1786,7 @@ void UpdateShockwaves() {
 		sw->InnerRad += sw->Speed >> 1;
 		sw->Speed -= sw->Speed >> 4;
 
-		if (lara_item->hit_points >= 0 && sw->Flags & 3) {
+		if (lara_item->hit_points > 0 && sw->Flags & 3) {
 			bounds = GetBestFrame(lara_item);
 			dx = lara_item->pos.x_pos - sw->x;
 			dz = lara_item->pos.z_pos - sw->z;
@@ -1675,7 +1796,7 @@ void UpdateShockwaves() {
 			        dist > sw->InnerRad && dist < sw->OuterRad) {
 				dir = (int16_t)phd_atan(dz, dx);
 				TriggerShockwaveHitEffect(lara_item->pos.x_pos, sw->y, lara_item->pos.z_pos, *(int32_t*)&sw->r, dir, sw->Speed);
-				lara_item->hit_points -= sw->Speed >> (((sw->Flags & 2) != 0) + 2);
+				lara_item->hit_points -= sw->Speed >> (((sw->Flags & 2) != 0) + NGFlepExePatches()->shockwave_damage_shift);   // 2 (0x43A7AB)
 			} else
 				sw->Temp = 0;
 		}
@@ -1866,7 +1987,7 @@ void TriggerFlashSmoke(int32_t x, int32_t y, int32_t z, int16_t room_number) {
 	sptr->Size = (GetRandomControl() & 0x1F) + 64;
 	sptr->sSize = sptr->Size;
 	sptr->dSize = (sptr->Size + 4) << 1;
-	sptr->mirror = room_number == gfMirrorRoom;
+	sptr->mirror = room_number == gfMirrorRoom && !T4PScriptMirrorIsOff();
 }
 
 void S_DrawSparks() {
@@ -2048,6 +2169,21 @@ void SetScreenFadeIn(int16_t speed) {
 }
 
 void Fade() {
+	// TEMP DEBUG (subtitle-mute repro): confirm/refute whether the classic
+	// PSX-style screen-fade overlay (alpha 98/255) or the letterbox bars are
+	// still active - and therefore alpha-blending over already-drawn HUD/
+	// subtitle text - for the whole duration a subtitle is visible, not just
+	// a brief fade-in transition.
+	if (T4P_GETENV("T4P_DEBUG_FADE_TRACE")) {
+		static int32_t t4p_fade_trace_frame = 0;
+		t4p_fade_trace_frame++;
+		if (t4p_fade_trace_frame % 15 == 0) {
+			fprintf(stderr, "T4P_DEBUG_FADE_TRACE: frame=%d ScreenFading=%d ScreenFade=%d dScreenFade=%d ScreenFadeBack=%d ScreenFadedOut=%d FadeScreenHeight=%d DestFadeScreenHeight=%d\n",
+			        t4p_fade_trace_frame, ScreenFading, ScreenFade, dScreenFade, ScreenFadeBack, ScreenFadedOut, FadeScreenHeight, DestFadeScreenHeight);
+			fflush(stderr);
+		}
+	}
+
 	int32_t originalScreenFade = ScreenFade;
 
 	if (dScreenFade && dScreenFade >= ScreenFade) {

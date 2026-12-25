@@ -10,6 +10,8 @@
 #include "../../traps.h"
 #include "../../senet.h"
 #include "../../lara.h"
+#include "../../trng/trng_script_parser.h"   // ng_script_is_trng
+#include "../../trep/trep_extras.h"
 
 static int16_t WraithSpeed = 64;
 
@@ -169,7 +171,7 @@ void WraithControl(int16_t item_number) {
 	else
 		target = lara_item;
 
-	if (target == lara_item || target->object_number == ANIMATING10) {
+	if (target == lara_item || target->object_number == ANIMATING10 || trep_extras.wraith_straight) {   // eSSe +0xB17 (log 1300)
 		dx = target->pos.x_pos - item->pos.x_pos;
 		dz = target->pos.z_pos - item->pos.z_pos;
 		dist = SQUARE(dx) + SQUARE(dz);
@@ -180,7 +182,8 @@ void WraithControl(int16_t item_number) {
 		dz = r->z + (r->x_size << 9) - item->pos.z_pos;
 		dist = SQUARE(dx) + SQUARE(dz);
 		y = r->y + ((r->minfloor - r->maxceiling) >> 1);
-		dy = y - abs((dist >> 13) - (HALF_BLOCK_SIZE + CLICK_SIZE));
+		// Relative to the wraith, as for a target (0x41C66E; the decomp left the height absolute, log 1054).
+		dy = (y - item->pos.y_pos - HALF_CLICK_SIZE) - abs((dist >> 13) - (HALF_BLOCK_SIZE + CLICK_SIZE));
 	}
 
 	rotY = int16_t(phd_atan(dz, dx) - item->pos.y_rot);
@@ -244,7 +247,9 @@ void WraithControl(int16_t item_number) {
 	if (item->room_number != IsRoomOutsideNo && IsRoomOutsideNo != 255) {
 		ItemNewRoom(item_number, IsRoomOutsideNo);
 
-		for (int32_t i = room[item->room_number].item_number; i != NO_ITEM; i = item2->next_item) {
+		// The room it has come INTO (0x41C8CE): while the objects run, ItemNewRoom only notes the
+		// change, and item->room_number is still the old one (log 1057).
+		for (int32_t i = room[IsRoomOutsideNo].item_number; i != NO_ITEM; i = item2->next_item) {
 			item2 = &items[i];
 
 			if (item2->active) {
@@ -290,6 +295,10 @@ void WraithControl(int16_t item_number) {
 		if (target == lara_item) {
 			target->hit_points -= int16_t(dist >> 10);
 
+			// TRNG (patch 0x29 at 0x41CA5A, DamageWraith): the touch also counts as a hit (log 1060).
+			if (ng_script_is_trng)
+				target->hit_status = 1;
+
 			if (item->object_number == WRAITH1) {
 				item->item_flags[1] += 400;
 
@@ -328,7 +337,7 @@ void WraithControl(int16_t item_number) {
 			if (item->speed < WraithSpeed)
 				item->speed++;
 
-			if (item->hit_points && item->ai_bits)
+			if (item->hit_points && target->ai_bits)   // the target's, 0x41CBA1 (log 1054)
 				target->ai_bits--;
 		}
 	}

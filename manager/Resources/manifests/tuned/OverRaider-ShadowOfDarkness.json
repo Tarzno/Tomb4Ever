@@ -1,0 +1,19 @@
+{
+    "global_info":{
+        "manifest_compatibility_version":1,
+        "game_name":"Shadow of Darkness",
+        "authors":"OverRaider",
+        "release_date":"30/11/2020",
+        "game_user_dir_name":"OverRaider-ShadowOfDarkness",
+        "trng_version_major":1,
+        "trng_version_minor":3,
+        "trng_version_maintainence":0,
+        "trng_version_build":7,
+        "trng_version_is_plus":false
+    },
+    "global_level_info":{
+        "font_info":{
+            "narration_classic_font":1
+        }
+    }
+}

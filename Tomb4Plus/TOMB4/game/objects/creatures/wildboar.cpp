@@ -89,7 +89,11 @@ void WildboarControl(int16_t item_number) {
 		CreatureAIInfo(item, &info);
 		GetCreatureMood(item, &info, true);
 
-		if (item->flags)
+		// The "has bitten" latch is item_flags[1] in the exe ([ESI+36h] at 0x41BF62,
+		// 0x41C089, 0x41C0ED), not `flags` (+28h, the IFL_ word): reading that one
+		// made every triggered boar flee from its first frame, and clearing it
+		// wiped the activation mask - which is saved (review round 2, log 716).
+		if (item->item_flags[1])
 			boar->mood = ESCAPE_MOOD;
 
 		CreatureMood(item, &info, true);
@@ -106,7 +110,7 @@ void WildboarControl(int16_t item_number) {
 			case 1:
 				boar->maximum_turn = 0;
 
-				if (info.ahead && info.distance || item->flags)
+				if (info.ahead && info.distance || item->item_flags[1])
 					item->goal_anim_state = 2;
 				else if ((GetRandomControl() & 0x7F) != 0) {
 					neckY = AIGuard(boar) >> 1;
@@ -120,14 +124,14 @@ void WildboarControl(int16_t item_number) {
 
 				if (info.distance >= 0x400000) {
 					boar->maximum_turn = DEGREES_TO_ROTATION(6);
-					item->flags = 0;
+					item->item_flags[1] = 0;
 				} else {
 					boar->maximum_turn = DEGREES_TO_ROTATION(3);
 					neckX = (int16_t)-info.distance;
 					headX = (int16_t)-info.distance;
 				}
 
-				if (!item->flags && (dx < 50 && dz < 50 || info.distance < 0x10000 && info.bite)) {
+				if (!item->item_flags[1] && (dx < 50 && dz < 50 || info.distance < 0x10000 && info.bite)) {
 					item->goal_anim_state = 4;
 
 					if (boar->enemy == lara_item) {
@@ -136,7 +140,7 @@ void WildboarControl(int16_t item_number) {
 					}
 
 					CreatureEffectT(item, &wildboar_bite, 3, item->pos.y_rot, DoBloodSplat);
-					item->flags = 1;
+					item->item_flags[1] = 1;
 				}
 
 				break;

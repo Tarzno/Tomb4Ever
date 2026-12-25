@@ -25,5 +25,6 @@ void InitialisePulley(int16_t item_number);
 void InitialisePickUp(int16_t item_number);
 void CreateRope(ROPE_STRUCT* rope, PHD_VECTOR* pos, PHD_VECTOR* dir, int32_t slength, ITEM_INFO* item);
 void InitialiseRope(int16_t item_number);
+void HangDroppedRopes(int32_t first, int32_t except);
 void init_all_ropes();
 void InitialiseEffects();

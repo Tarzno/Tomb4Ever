@@ -1,8 +1,15 @@
 #pragma once
 #include "../global/types.h"
 
-// TRLE - bumped from 8 to 64
-#define CAMERA_COUNT 64
+// TRLE - bumped from 8 to 64, then to 1024 (2026-08-21): SpotRemap/CameraCnt are
+// indexed directly by a floordata TO_FLYBY trigger's raw sequence number, which
+// is a 10-bit field (`value = trigger & 0x3FF`, control.cpp) - i.e. levels can
+// legitimately author sequence numbers up to 1023. Delca's Kitten Adventure
+// (Kitten1.tr4, the top-of-ladder reveal near room 42/16) uses sequences 69/70;
+// at 64 those overflowed SpotRemap/CameraCnt (undefined/stale data), leaving
+// bUseSpotCam stuck on with garbage spline state - the camera froze forever in
+// whatever room that stale state resolved to, well after Lara moved on.
+#define CAMERA_COUNT 1024
 #define MAXIMUM_SPOTCAMS CAMERA_COUNT * 4
 
 void SetSplineData(int32_t num, int32_t cam);
@@ -10,10 +17,26 @@ void InitialiseSpotCam(int16_t Sequence);
 void InitSpotCamSequences();
 int32_t Spline(int32_t x, int32_t* knots, int32_t nk);
 void CalculateSpotCams();
+
+// Medipacks and a fly-by's hold on Lara's hit points (log 1020, a deviation by
+// the port's ruling) - see spotcam.cpp.
+bool SpotCamHoldsLaraHealth();
+void SpotCamKeepMedipack(bool air = false);
 void SpotcamResetFOV();
+void SpotcamForgetFOV();
+void SpotcamStopNow();   // T4Larson's FLYBY_STOP (log 1299)
+
+// The cut back to Lara at a fly-by's end waits until its last frame is drawn (log
+// 1213) - see spotcam.cpp.
+void SpotCamFinishCut();
+bool SpotCamCutPending();
 
 extern SPOTCAM SpotCam[];
 extern int32_t bTrackCamInit;
+
+// T4P_DEBUG_SPOTCAM_STOP - see spotcam.cpp. Call immediately before any
+// bUseSpotCam = 0, naming the site.
+void NGDebugSpotCamStop(const char* where);
 extern int16_t LastSequence;
 extern int16_t CurrentFov;
 extern int16_t number_spotcams;

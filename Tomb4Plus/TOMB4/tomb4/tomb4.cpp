@@ -6,6 +6,8 @@
 #endif
 #include "../game/lara.h"
 #include "../game/gameflow.h"
+#include "mod_config.h"
+#include "../specific/function_stubs.h"
 
 tomb4_options tomb4;
 
@@ -21,8 +23,12 @@ void init_tomb4_stuff() {
 		tomb4.footprints = 1;								//footprints on
 		REG_WriteBool(buf, tomb4.footprints);
 
-		sprintf(buf, "shadow");
-		tomb4.shadow_mode = SHADOW_MODE_PSX_CIRCLE;			//PSX like shadow
+		// The shadow follows the game by default since log 739 (stock octagon, or
+		// what the game's own patch draws). The key was renamed with the default
+		// - it was "shadow", written as "faded circle" on every first run - so a
+		// settings file from before does not keep a choice nobody made.
+		sprintf(buf, "shadow_style");
+		tomb4.shadow_mode = SHADOW_MODE_GAME;
 		REG_WriteLong(buf, tomb4.shadow_mode);
 
 		sprintf(buf, "crawltilt");
@@ -33,8 +39,12 @@ void init_tomb4_stuff() {
 		tomb4.flexible_crawling = 1;						//on
 		REG_WriteBool(buf, tomb4.flexible_crawling);
 
-		sprintf(buf, "climbup");
-		tomb4.fix_climb_up_delay = 1;						//no delay
+		// "No climb-up delay": off by default since log 739 - the exe makes Lara
+		// wait for frame 21 of the grab, and a game that wants otherwise carries
+		// FLEP's "Disable ledge climb delay", honoured whatever this says. Key
+		// renamed with the default (was "climbup", written as on).
+		sprintf(buf, "no_climb_up_delay");
+		tomb4.fix_climb_up_delay = 0;
 		REG_WriteBool(buf, tomb4.fix_climb_up_delay);
 
 		sprintf(buf, "gameover");
@@ -93,12 +103,22 @@ void init_tomb4_stuff() {
 		tomb4.hpbar_inv = 0;								//off
 		REG_WriteBool(buf, tomb4.hpbar_inv);
 
-		sprintf(buf, "static_lighting");
-		tomb4.static_lighting = 1;							//on
+		// "Light Static Objects". OFF by default since log 737: stock tomb4 puts
+		// no dynamic light on statics, and a game that wants it carries FLEP's
+		// "Add dynamic lighting to statics", which is honoured whatever this says.
+		// The key was renamed with the default (it was "static_lighting", written
+		// as true on every first run), so a config from before follows the new
+		// default instead of keeping a choice nobody made.
+		sprintf(buf, "light_static_objects");
+		tomb4.static_lighting = 0;							//off
 		REG_WriteBool(buf, tomb4.static_lighting);
 
-		sprintf(buf, "reverb");
-		tomb4.reverb = REVERB_LARA_ROOM;					//Lara room
+		// Reverb follows the game since log 756: stock tomb4 has none, six
+		// installed games carry FLEP's reverb patch. The key was renamed with the
+		// default - it was "reverb", written as "Lara room" on every first run
+		// for an effect this build never played.
+		sprintf(buf, "reverb_mode");
+		tomb4.reverb = REVERB_GAME;
 		REG_WriteLong(buf, tomb4.reverb);
 
 		sprintf(buf, "minimum_clip_range");
@@ -120,14 +140,19 @@ void init_tomb4_stuff() {
 		sprintf(buf, "volumetric_flash_grenades");
 		tomb4.volumetric_flash_grenades = VOLUMETRIC_FLASH_GRENADES_DEFAULT;	// default
 		REG_WriteLong(buf, tomb4.pickup_lighting);
+
+		sprintf(buf, "narration_font");
+		tomb4.narration_font = NARRATION_FONT_AUTO;			// per level: bundled font page -> classic
+		REG_WriteLong(buf, tomb4.narration_font);
 	} else {	//Key already exists, settings already written, read them. also falls back to default if any of them missing
 		sprintf(buf, "footprints");
 		REG_ReadBool(buf, tomb4.footprints, 1);
 
-		sprintf(buf, "shadow");
+		sprintf(buf, "shadow_style");
 		uint32_t shadow_mode;
-		REG_ReadLong(buf, shadow_mode, SHADOW_MODE_PSX_CIRCLE);
-		tomb4.shadow_mode = (shadow_mode_enum)shadow_mode;
+		REG_ReadLong(buf, shadow_mode, SHADOW_MODE_GAME);
+		tomb4.shadow_mode = (shadow_mode <= SHADOW_MODE_NULL || shadow_mode >= SHADOW_MODE_ENUM_SIZE)
+			? SHADOW_MODE_GAME : (shadow_mode_enum)shadow_mode;
 
 		sprintf(buf, "crawltilt");
 		REG_ReadBool(buf, tomb4.crawltilt, 1);
@@ -135,8 +160,8 @@ void init_tomb4_stuff() {
 		sprintf(buf, "flex_crawl");
 		REG_ReadBool(buf, tomb4.flexible_crawling, 1);
 
-		sprintf(buf, "climbup");
-		REG_ReadBool(buf, tomb4.fix_climb_up_delay, 1);
+		sprintf(buf, "no_climb_up_delay");
+		REG_ReadBool(buf, tomb4.fix_climb_up_delay, 0);
 
 		sprintf(buf, "gameover");
 		REG_ReadBool(buf, tomb4.gameover, 1);
@@ -188,13 +213,13 @@ void init_tomb4_stuff() {
 		sprintf(buf, "inv_hpbar");
 		REG_ReadBool(buf, tomb4.hpbar_inv, 0);
 
-		sprintf(buf, "static_lighting");
-		REG_ReadBool(buf, tomb4.static_lighting, 1);
+		sprintf(buf, "light_static_objects");
+		REG_ReadBool(buf, tomb4.static_lighting, 0);
 
-		sprintf(buf, "reverb");
+		sprintf(buf, "reverb_mode");
 		uint32_t reverb;
-		REG_ReadLong(buf, reverb, REVERB_LARA_ROOM);
-		tomb4.reverb = (reverb_enum)reverb;
+		REG_ReadLong(buf, reverb, REVERB_GAME);
+		tomb4.reverb = (reverb <= REVERB_NULL || reverb >= REVERB_ENUM_SIZE) ? REVERB_GAME : (reverb_enum)reverb;
 
 		sprintf(buf, "minimum_clip_range");
 		REG_ReadLong(buf, tomb4.minimum_clip_range, 0);
@@ -214,9 +239,34 @@ void init_tomb4_stuff() {
 		sprintf(buf, "volumetric_flash_grenades");
 		REG_ReadLong(buf, volumetric_flash_grenades, VOLUMETRIC_FLASH_GRENADES_DEFAULT);
 		tomb4.volumetric_flash_grenades = (volumetric_flash_grenades_enum) volumetric_flash_grenades;
+
+		sprintf(buf, "narration_font");
+		uint32_t narration_font;
+		REG_ReadLong(buf, narration_font, NARRATION_FONT_AUTO);
+		tomb4.narration_font = (narration_font_enum) narration_font;
+		// Write it straight back, so the key MATERIALISES in an existing
+		// config.ini instead of only living as a read default. A setting a
+		// player cannot see in the file is a setting they cannot change; this
+		// is the one option with no in-game menu entry.
+		REG_WriteLong(buf, tomb4.narration_font);
 	}
 
 	CloseRegistry();
+
+	// The player's choice of narration font for THIS game (log 963), made in the settings
+	// window: config.ini [game:<game_user_dir_name>] narration_font, the values above. No key
+	// = none, the general choice applies. Only read: a game nobody chose for gets no section.
+	tomb4.narration_font_game = NARRATION_FONT_NONE;
+	if (game_mod_config.global_info.game_user_dir_name) {
+		uint32_t narration_font_game;
+		OpenGameRegistry(game_mod_config.global_info.game_user_dir_name);
+		REG_ReadLong((char *)"narration_font", narration_font_game, NARRATION_FONT_NONE);
+		CloseRegistry();
+		if (narration_font_game >= NARRATION_FONT_AUTO && narration_font_game <= NARRATION_FONT_TRUETYPE)
+			tomb4.narration_font_game = (narration_font_enum)narration_font_game;
+	}
+	Log(2, "Narration font: %d for every game, %d for this game (1 automatic, 2 the game's own, 3 TrueType; "
+	       "0 none)", (int)tomb4.narration_font, (int)tomb4.narration_font_game);
 }
 
 void save_new_tomb4_settings() {
@@ -224,10 +274,13 @@ void save_new_tomb4_settings() {
 
 	OpenRegistry("tomb4");
 
+	sprintf(buf, "narration_font");
+	REG_WriteLong(buf, tomb4.narration_font);
+
 	sprintf(buf, "footprints");
 	REG_WriteBool(buf, tomb4.footprints);
 
-	sprintf(buf, "shadow");
+	sprintf(buf, "shadow_style");
 	REG_WriteLong(buf, tomb4.shadow_mode);
 
 	sprintf(buf, "crawltilt");
@@ -236,7 +289,7 @@ void save_new_tomb4_settings() {
 	sprintf(buf, "flex_crawl");
 	REG_WriteBool(buf, tomb4.flexible_crawling);
 
-	sprintf(buf, "climbup");
+	sprintf(buf, "no_climb_up_delay");
 	REG_WriteBool(buf, tomb4.fix_climb_up_delay);
 
 	sprintf(buf, "gameover");
@@ -281,10 +334,10 @@ void save_new_tomb4_settings() {
 	sprintf(buf, "inv_hpbar");
 	REG_WriteBool(buf, tomb4.hpbar_inv);
 
-	sprintf(buf, "static_lighting");
+	sprintf(buf, "light_static_objects");
 	REG_WriteBool(buf, tomb4.static_lighting);
 
-	sprintf(buf, "reverb");
+	sprintf(buf, "reverb_mode");
 	REG_WriteLong(buf, tomb4.reverb);
 
 	sprintf(buf, "minimum_clip_range");

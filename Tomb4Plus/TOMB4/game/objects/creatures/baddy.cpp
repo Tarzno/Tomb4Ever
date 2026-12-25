@@ -15,6 +15,7 @@
 #include "../../lara.h"
 #include "../../gameflow.h"
 #include "../../../tomb4/mod_config.h"
+#include "../../trng/trng_flep_patches.h"
 
 static BITE_INFO baddy_fire = { 0, -16, 200, 11 };
 static BITE_INFO baddy_blade = { 0, 0, 0, 15 };
@@ -26,7 +27,10 @@ void InitialiseBaddy(int16_t item_number) {
 	item = &items[item_number];
 	InitialiseCreature(item_number);
 
-	if (objects[BADDY_2].loaded)
+	// FLEP "Decouple baddies animations" (log 743): the item's own slot.
+	if (NGFlepExePatches()->baddy_own_animations)
+		obj_num = item->object_number;
+	else if (objects[BADDY_2].loaded)
 		obj_num = BADDY_2;
 	else
 		obj_num = BADDY_1;
@@ -103,7 +107,10 @@ void BaddyControl(int16_t item_number) {
 	item = &items[item_number];
 	baddy = (CREATURE_INFO*)item->data;
 
-	if (objects[BADDY_2].loaded)
+	// FLEP "Decouple baddies animations" (log 743): the item's own slot.
+	if (NGFlepExePatches()->baddy_own_animations)
+		obj_num = item->object_number;
+	else if (objects[BADDY_2].loaded)
 		obj_num = BADDY_2;
 	else
 		obj_num = BADDY_1;
@@ -162,11 +169,12 @@ void BaddyControl(int16_t item_number) {
 	else
 		long_jump_ahead = 1;
 
-	if (item->item_flags[1] != item->room_number && gfCurrentLevel != 5) {
+	// FLEP "Remove baddies pickup hack" / "Baddies and small medipacks" (0x40B787, 0x40B7CA; log 743).
+	if (item->item_flags[1] != item->room_number && (gfCurrentLevel != 5 || NGFlepExePatches()->baddy_pickups_any_level)) {
 		for (target_num = room[item->room_number].item_number; target_num != NO_ITEM; target_num = target->next_item) {
 			target = &items[target_num];
 
-			if (target->object_number == SMALLMEDI_ITEM || target->object_number == UZI_AMMO_ITEM) {
+			if ((target->object_number == SMALLMEDI_ITEM && !NGFlepExePatches()->baddy_ignores_small_medipack) || target->object_number == UZI_AMMO_ITEM) {
 				if (SameZone(baddy, target) && target->status != ITEM_INVISIBLE) {
 					baddy->enemy = target;
 					break;
@@ -246,10 +254,14 @@ void BaddyControl(int16_t item_number) {
 						if (target->trigger_flags / 1000 == item->trigger_flags / 1000 + 1) {
 							target->touch_bits = 0;
 
+							// The status goes on the RESERVE baddy being woken (exe
+							// 0x40BA80..0x40BAAF, EDI = target), not on the dying one:
+							// with no AI slot free the reserve was left INACTIVE with no
+							// creature data and its control dereferenced NULL (log 716).
 							if (EnableBaddieAI(target_num, 0))
-								item->status = ITEM_ACTIVE;
+								target->status = ITEM_ACTIVE;
 							else
-								item->status = ITEM_INVISIBLE;
+								target->status = ITEM_INVISIBLE;
 
 							AddActiveItem(target_num);
 							break;

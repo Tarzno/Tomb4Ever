@@ -28,6 +28,17 @@ extern int16_t T4PlusGetJeepSlotID();
 extern int16_t T4PlusGetMotorbikeExtraSlotID();
 extern int16_t T4PlusGetJeepExtraSlotID();
 
+// How many animations the level holds for an object slot (0 for a slot with none).
+extern int32_t T4PlusObjectAnimCount(int32_t slot);
+// A ridden vehicle takes its animation from its rider: vehicle animation =
+// the vehicle slot's first + (Lara's animation - the rider slot's first). True
+// when Lara's animation is one of the rider slot's AND the vehicle slot has
+// that many - i.e. when the index the vehicle would use exists. Neither the
+// exe nor TRNG checks; a script that forces a LARA animation on a rider
+// (flipeffects 77 / 79 / 169 do not look at lara.vehicle) makes the index
+// negative, and anims[] is then read in front of the table. Log 762.
+extern bool T4PlusRiderAnimMirrors(int32_t vehicle_slot, int32_t rider_slot);
+
 extern int16_t T4PlusGetMeshSwap1SlotID();
 extern int16_t T4PlusGetMeshSwap2SlotID();
 extern int16_t T4PlusGetMeshSwap3SlotID();

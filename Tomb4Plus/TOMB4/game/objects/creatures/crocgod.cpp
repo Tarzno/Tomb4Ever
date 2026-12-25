@@ -209,6 +209,13 @@ void CrocgodControl(int16_t item_number) {
 				if (item->item_flags[2] == 999) {
 					frame = item->frame_number - anims[item->anim_number].frame_base;
 
+					// Enemy= EXTRA_MUTANT_NO_LOCUSTS: TRNG patches the frame
+					// fetch at 0x4042C2 to `xor eax,eax` when the MUTANT's
+					// Enemy record carries the flag (DLL 0x100cd936), so the
+					// 60..120 window is never entered and no swarm is spawned.
+					if (get_game_mod_level_object_customization_for_slot(gfCurrentLevel, MUTANT)->enemy_extra_flags & 1)
+						frame = 0;
+
 					if (frame >= 60 && frame <= 120)
 						TriggerLocust(item);
 				}

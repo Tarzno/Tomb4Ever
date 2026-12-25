@@ -130,7 +130,7 @@ void TriggerHammerSmoke(int32_t x, int32_t y, int32_t z, int32_t num) {
 		sptr->x = (GetRandomControl() & 0x1F) + x - 16;
 		sptr->y = (GetRandomControl() & 0x1F) + y - 16;
 		sptr->z = (GetRandomControl() & 0x1F) + z - 16;
-		off = (GetRandomControl() & 0xFF) + (CLICK_SIZE - 1);
+		off = (GetRandomControl() & 0xFF) + CLICK_SIZE;
 		sptr->Xvel = int16_t((off * phd_sin(angle)) >> W2V_SHIFT);
 		sptr->Yvel = -32 - (GetRandomControl() & 0x3F);
 		sptr->Zvel = int16_t((off * phd_cos(angle)) >> W2V_SHIFT);
@@ -228,9 +228,22 @@ void InitialiseDemigod(int16_t item_number) {
 	for (int32_t i = 0; i < level_items; i++) {
 		item2 = &items[i];
 
-		if (item != item2 && item2->object_number == DEMIGOD3 && !item2->item_flags[0])
+		// The FIRST one, and then out (0x404E40, log 1054).
+		if (item != item2 && item2->object_number == DEMIGOD3 && !item2->item_flags[0]) {
 			item->item_flags[0] = i;
+			break;
+		}
 	}
+}
+
+// The first demigod's hammer knocks Lara off a climbable wall (the exe: 0x405213,
+// 0x4053B2, 0x4054CB): states 56..61 - standing on it, the four directions, the
+// end - while no flipeffect has set lara.location. Upstream's GENERAL_FIXES also
+// asked for a room above 114 - a number out of one TR4 level, so that in a custom
+// level he almost never did it - and added the hang and a push to the side there
+// (log 1041).
+static bool LaraCanBeHammeredOffWall() {
+	return lara_item->current_anim_state >= AS_CLIMBSTNC && lara_item->current_anim_state <= AS_CLIMBDOWN && !lara.location;
 }
 
 void DemigodControl(int16_t item_number) {
@@ -243,7 +256,7 @@ void DemigodControl(int16_t item_number) {
 	PHD_VECTOR pos;
 	int16_t* zone;
 	int32_t dx, dz, h;
-	int16_t objnum, angle, torso_x, torso_y, torso_z, head, iAngle, iAhead, room_number;
+	int16_t objnum, angle, torso_x, torso_y, torso_z, head, iAngle, iAhead, iXAngle, room_number;
 
 	item = &items[item_number];
 	objnum = item->item_flags[0];
@@ -306,6 +319,7 @@ void DemigodControl(int16_t item_number) {
 		if (god->enemy == lara_item) {
 			iAngle = (int16_t)info.angle;
 			iAhead = (int16_t)info.ahead;
+			iXAngle = info.x_angle;   // (the exe leaves its copy unset here)
 		} else {
 			dx = lara_item->pos.x_pos - item->pos.x_pos;
 			dz = lara_item->pos.z_pos - item->pos.z_pos;
@@ -315,21 +329,25 @@ void DemigodControl(int16_t item_number) {
 			dz = abs(dz);
 
 			if (dx > dz)
-				info.x_angle = (int16_t)phd_atan(dx + (dz >> 1), item->pos.y_pos - lara_item->pos.y_pos);
+				iXAngle = (int16_t)phd_atan(dx + (dz >> 1), item->pos.y_pos - lara_item->pos.y_pos);
 			else
-				info.x_angle = (int16_t)phd_atan(dz + (dx >> 1), item->pos.y_pos - lara_item->pos.y_pos);
+				iXAngle = (int16_t)phd_atan(dz + (dx >> 1), item->pos.y_pos - lara_item->pos.y_pos);
 		}
 
 		GetCreatureMood(item, &info, true);
 		CreatureMood(item, &info, true);
 		angle = CreatureTurn(item, god->maximum_turn);
-		torso_x = -info.x_angle;
 
+		// 0x40513E..0x4051A6: the body leans towards Lara only while she is in front, or
+		// towards what the demigod is after; the decomp leant it always, and with Lara's
+		// angle for both (log 1054).
 		if (iAhead) {
+			torso_x = -iXAngle;
 			torso_y = iAngle >> 1;
 			torso_z = iAngle >> 1;
 			head = iAngle >> 1;
 		} else if (info.ahead) {
+			torso_x = -info.x_angle;
 			torso_y = info.angle >> 1;
 			torso_z = info.angle >> 1;
 			head = info.angle >> 1;
@@ -345,8 +363,7 @@ void DemigodControl(int16_t item_number) {
 				if (objnum == DEMIGOD1) {
 					if (info.distance < 0x900000) {
 						if (info.bite ||
-						        ((lara_item->current_anim_state >= AS_CLIMBSTNC && lara_item->current_anim_state <= AS_CLIMBDOWN ||
-						          lara_item->current_anim_state == AS_HANG) && !lara.location && lara_item->room_number > 114)) {
+						        LaraCanBeHammeredOffWall()) {
 							item->goal_anim_state = 13;
 							break;
 						}
@@ -526,8 +543,7 @@ void DemigodControl(int16_t item_number) {
 					item->pos.y_rot += DEGREES_TO_ROTATION(7);
 
 				if (info.distance < 0x900000 && info.bite ||
-				        ((lara_item->current_anim_state >= AS_CLIMBSTNC && lara_item->current_anim_state <= AS_CLIMBDOWN ||
-				          lara_item->current_anim_state == AS_HANG) && !lara.location && lara_item->room_number > 114))
+				        LaraCanBeHammeredOffWall())
 					item->goal_anim_state = 14;
 				else
 					item->goal_anim_state = 0;
@@ -554,8 +570,7 @@ void DemigodControl(int16_t item_number) {
 					TriggerHammerSmoke(pos.x, pos.y + 128, pos.z, 8);
 					camera.bounce = -128;
 
-					if ((lara_item->current_anim_state >= AS_CLIMBSTNC && lara_item->current_anim_state <= AS_CLIMBDOWN ||
-					        lara_item->current_anim_state == AS_HANG) && !lara.location && lara_item->room_number > 114) {
+					if (LaraCanBeHammeredOffWall()) {
 						lara.torso_x_rot = 0;
 						lara.torso_y_rot = 0;
 						lara.head_x_rot = 0;
@@ -564,7 +579,6 @@ void DemigodControl(int16_t item_number) {
 						lara_item->frame_number = anims[LARA_ANIM_FALLDOWN].frame_base;
 						lara_item->current_anim_state = AS_FORWARDJUMP;
 						lara_item->goal_anim_state = AS_FORWARDJUMP;
-						lara_item->pos.x_pos += -50 * phd_sin(lara_item->pos.y_rot) >> W2V_SHIFT;
 						lara_item->gravity_status = 1;
 						lara_item->speed = 2;
 						lara_item->fallspeed = 1;

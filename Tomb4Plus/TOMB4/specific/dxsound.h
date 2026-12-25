@@ -38,3 +38,6 @@ void S_SoundUnpauseSamples();
 void DXDSClose();
 
 extern char* samples_buffer;
+char* SampleBuffer(size_t size);
+int32_t DSPanValue(int32_t pan);
+uint32_t DSFrequency(int32_t pitch);

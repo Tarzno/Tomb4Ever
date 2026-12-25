@@ -2,7 +2,10 @@
 #include "../global/types.h"
 
 void GetPanVolume(SoundSlot* slot);
+bool SoundEffectIsPlaying(int32_t sfx);
 void StopSoundEffect(int32_t sfx);
+int32_t NGStopSoundEffect(int32_t sfx);
+void SOUND_EndScene();
 void SOUND_Init();
 void SOUND_Stop();
 int32_t SoundEffect(int32_t sfx, PHD_3DPOS* pos, int32_t flags);
@@ -11,13 +14,19 @@ void SayNo();
 extern SAMPLE_INFO* sample_infos;
 extern SoundSlot LaSlot[32];
 extern int16_t* sample_lut;
+// Sizes of the two tables above, published by LoadSamples so anything that
+// edits a sample in place can bounds-check. AkyVMix03's flipeffect 603 does;
+// the real plugin does not, and reaches straight into tomb4's globals.
+extern int32_t sample_lut_size;
+extern int32_t sample_info_count;
 extern bool sound_active;
 
 enum sfx_options {
 	SFX_DEFAULT =	0,
 	SFX_WATER =		1,
 	SFX_ALWAYS =	2,
-	SFX_SETPITCH =	4
+	SFX_SETPITCH =	4,
+	SFX_SETVOL =	8	// FLEP's vehicles (patch 314): bits 8 - 12 are the volume, 0 - 31
 };
 
 enum sound_effect_names {

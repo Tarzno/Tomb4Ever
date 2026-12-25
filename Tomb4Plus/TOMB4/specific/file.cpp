@@ -6,6 +6,7 @@
 
 #include "../specific/gamemain.h"
 #include "file.h"
+#include "../game/trep/esse.h"
 #include "function_stubs.h"
 #include "texture.h"
 #include "lighting.h"
@@ -18,6 +19,8 @@
 #include "../game/laraskin.h"
 #include "../game/items.h"
 #include "specificfx.h"
+#include "../game/trng/trng_font.h"
+#include "../game/trng/trng_level_crypt.h"
 #include "../game/tomb4fx.h"
 #include "audio.h"
 #include "../game/spotcam.h"
@@ -35,6 +38,9 @@
 #include "../game/gameflow.h"
 
 #include "../game/trng/trng.h"
+#include "../game/trng/trng_flipeffect.h"
+#include "../game/trng/trng_anim_texture.h"
+#include "../game/trng/trng_script_parser.h"
 #include "../tomb4/tomb4plus/t4plus_weather.h"
 #include "../tomb4/mod_config.h"
 #include "cmdline.h"
@@ -43,14 +49,35 @@
 #include "dirent.h"
 
 TEXTURESTRUCT* textinfo;
+int32_t num_textinfo = 0;
+int32_t num_anim_range_words = 0;
 SPRITESTRUCT* spriteinfo;
+int32_t spriteinfo_count;
 THREAD LevelLoadingThread;
+
+// The level's 32-bit texture chunk, held from LoadTextures until just after
+// LoadSprites so the TRNG font's glyph table can be read out of it. See the
+// long note at the end of LoadTextures.
+uint8_t* ng_retained_texture_pages = NULL;
+int32_t ng_retained_texture_page_count = 0;
+
+void NGReleaseRetainedTexturePages() {
+	if (ng_retained_texture_pages) {
+		SYSTEM_FREE(ng_retained_texture_pages);
+		ng_retained_texture_pages = NULL;
+	}
+	ng_retained_texture_page_count = 0;
+}
 
 TEXTURESTRUCT* AnimatingWaterfalls[3];
 int32_t AnimatingWaterfallsV[3];
 
 int32_t num_meshes = 0;
 int32_t num_anims = 0;
+int32_t num_frame_words = 0;   // size of `frames` in 16-bit words (a frame number past its animation must stay inside it)
+
+int32_t num_command_words = 0; // size of `commands` in 16-bit words
+int32_t num_overlaps = 0;      // size of `overlap` (box.cpp)
 
 CHANGE_STRUCT* changes;
 RANGE_STRUCT* ranges;
@@ -59,6 +86,7 @@ int16_t* aranges;
 int16_t* frames;
 int16_t* commands;
 int16_t* floor_data;
+int32_t num_floor_data = 0;
 int16_t* mesh_base;
 int32_t nAnimUVRanges;
 int32_t number_cameras;
@@ -118,15 +146,16 @@ int32_t LoadLevel(void* name) {
 		fseek(level_fp, 0, SEEK_SET);
 
 		fread(&version, 1, 4, level_fp);
-		if (version != 0x345254) {
-			if (version == 0x63345254) {
-				platform_fatal_error("Level %s is encrypted. Encrypted levels are not currently supported. Please decrypt the level and try again.", name);
-				return -1;
-			} else {
-				platform_fatal_error("Level %s has an invalid ident and failed to load", name);
-				return -1;
-			}
+		// `TR4c` is NG_Center's "crypted" level: same container, the head of
+		// every zlib stream scrambled (log 593). The blocks are decoded as
+		// they are read, so nothing else in the loader has to know.
+		NGLevelCryptSetEncrypted(version == 0x63345254);
+		if (version != 0x345254 && version != 0x63345254) {
+			platform_fatal_error("Level %s has an invalid ident and failed to load", name);
+			return -1;
 		}
+		if (NGLevelCryptIsEncrypted())
+			Log(2, "S_LoadLevelFile: TR4c crypted level, decoding block heads");
 
 		fread(&RTPages, 1, 2, level_fp);
 		fread(&OTPages, 1, 2, level_fp);
@@ -153,6 +182,7 @@ int32_t LoadLevel(void* name) {
 		FileData = UncompressedData;
 
 		fread(CompressedData, compressedSize, 1u, level_fp);
+		NGLevelDecryptBlock(CompressedData, (uint32_t)compressedSize, 4);   // geometry = 4th block
 		Decompress(FileData, CompressedData, compressedSize, size);
 		SYSTEM_FREE(CompressedData);
 
@@ -175,6 +205,24 @@ int32_t LoadLevel(void* name) {
 			platform_fatal_error("Failed to load sprites for level %s.", name);
 			return -1;
 		}
+
+		// Sprites are what say WHERE the TRNG font's glyph table is hidden, so
+		// this is the first moment the block can be read - and the last, since
+		// the texture chunk it lives in is released on the next line.
+		NGFontLoadFromTextures(ng_retained_texture_pages, ng_retained_texture_page_count);
+		NGTextLogGlyphColour();
+		NGReleaseRetainedTexturePages();
+
+		// Drop any print-text still on screen from the previous level.
+		//
+		// The gameflow does clear them, but only in CMD_LEVEL *after* DoLevel()
+		// returns - i.e. when a level ends by running to completion. Entering a
+		// level any other way skips it, and loading a savegame from the title is
+		// exactly that: the title's own permanent overlays ("Version 1.2",
+		// "Press 'F1' to swich view.") survive straight into the game. Clearing
+		// here covers every entry path, since every one of them loads a level.
+		NGHideAllSubtitles();
+
 		S_LoadBar();
 
 		if (!LoadCameras()) {
@@ -241,7 +289,8 @@ int32_t LoadLevel(void* name) {
 		}
 
 		S_LoadBar();
-		S_GetUVRotateTextures();
+		if (!NGBuildAnimatedTextures())   // TRNG's animated textures; false = not a TRNG game
+			S_GetUVRotateTextures();
 
 		InitTarget_2();
 		S_LoadBar();
@@ -271,8 +320,16 @@ int32_t S_LoadLevelFile(int32_t num) {
 	char name[80];
 
 	Log(2, "S_LoadLevelFile");
+	EsseLevelLoad(num);   // TREP's per-level settings (exe 0x474B23, log 785)
+	NGResetLaraSkinSlots();   // before CreateSkinningData reads the skin slot ids (log 721)
 	strcpy(name, &gfFilenameWad[gfFilenameOffset[num]]);
 	strcat(name, ".TR4");
+
+	// TEMP DEBUG (sleigh/teleporter repro): ground-truth level-index -> filename map.
+	if (T4P_GETENV("T4P_DEBUG_LEVEL_INDEX")) {
+		fprintf(stderr, "S_LoadLevelFile: num=%d -> %s\n", num, name);
+		fflush(stderr);
+	}
 
 	for (int32_t i = 0; i < strlen(name); i++) {
 		if (name[i] == '\\') {
@@ -281,6 +338,8 @@ int32_t S_LoadLevelFile(int32_t num) {
 			name[i] = tolower((uint8_t)name[i]);
 		}
 	}
+
+	NGShowLoadingPicture(gfCurrentLevel);
 
 	LevelLoadingThread.active = 1;
 	LevelLoadingThread.ended = 0;
@@ -325,8 +384,18 @@ void FreeLevel() {
 				Log(4, "Released %s @ %x", "Source VB", r->Buffer);
 				SYSTEM_FREE(r->Buffer);
 				r->Buffer = nullptr;
-			} else
-				Log(1, "%s Attempt To Release NULL Ptr", "Source VB");
+			} else if (r->nVerts) {
+				// Only a room that HAS vertices and still has no buffer is
+				// anomalous. A zero-vertex room legitimately has none:
+				// ProcessRoomData allocates `nVerts * sizeof(GFXVERTEX)`, and
+				// SYSTEM_MALLOC(0) yields null. Every level has a few - eight
+				// in both Movement At The Monastery and its title level - so
+				// the old unconditional "Source VB Attempt To Release NULL Ptr"
+				// fired 8 times per teardown at error volume while describing
+				// entirely correct behaviour: nothing was ever allocated, so
+				// nothing was leaked and nothing was freed twice.
+				Log(1, "Source VB: room %d has %d verts but no buffer", i, r->nVerts);
+			}
 		}
 	}
 
@@ -349,7 +418,7 @@ void to_lowercase(char *str) {
 	}
 }
 
-FILE* T4PFileOpen(const char* name) {
+static FILE* T4PFileOpenInternal(const char* name, bool quiet) {
 #ifdef _WIN32
 	std::string full_path = working_dir_path;
 	full_path += name;
@@ -364,7 +433,7 @@ FILE* T4PFileOpen(const char* name) {
 	Log(5, "FileOpen - %s", full_path.c_str());
 	FILE *file = platform_fopen(full_path.c_str(), "rb");
 
-	if (!file)
+	if (!file && !quiet)
 		Log(1, "Unable To Open %s", full_path.c_str());
 
 	return file;
@@ -385,7 +454,7 @@ FILE* T4PFileOpen(const char* name) {
 	}
 
 	if (components.empty()) {
-		Log(1, "Empty path provided: %s", name);
+		if (!quiet) Log(1, "Empty path provided: %s", name);
 		return nullptr;
 	}
 
@@ -406,7 +475,7 @@ FILE* T4PFileOpen(const char* name) {
 
 		DIR* dir = opendir(current_path.c_str());
 		if (!dir) {
-			Log(1, "Cannot open directory: %s", current_path.c_str());
+			if (!quiet) Log(1, "Cannot open directory: %s", current_path.c_str());
 			return nullptr;
 		}
 
@@ -438,7 +507,7 @@ FILE* T4PFileOpen(const char* name) {
 		closedir(dir);
 
 		if (!found) {
-			Log(1, "Component not found: %s in %s", target.c_str(), current_path.c_str());
+			if (!quiet) Log(1, "Component not found: %s in %s", target.c_str(), current_path.c_str());
 			return nullptr;
 		}
 
@@ -450,11 +519,24 @@ FILE* T4PFileOpen(const char* name) {
 
 	Log(5, "T4PFileOpen - %s", current_path.c_str());
 	FILE* file = platform_fopen(current_path.c_str(), "rb");
-	if (!file) {
+	if (!file && !quiet) {
 		Log(1, "Unable to open %s", current_path.c_str());
 	}
 	return file;
 #endif
+}
+
+FILE* T4PFileOpen(const char* name) {
+	return T4PFileOpenInternal(name, false);
+}
+
+bool T4PFileExists(const char* name) {
+	FILE* file = T4PFileOpenInternal(name, true);
+	if (!file) {
+		return false;
+	}
+	fclose(file);
+	return true;
 }
 
 void FileClose(FILE* file) {
@@ -483,10 +565,21 @@ size_t T4PLoadFileAtRelativePath(const char* name, char** dest) {
 		return false;
 
 	size = FileSize(file);
-	if (!*dest)
-		*dest = (char*)SYSTEM_MALLOC(size);
+	// One byte past the file's own length, always written to '\0'. Several
+	// callers hand the result straight to a C-string API - game_mod_config.json
+	// goes to tiny-json's json_create(), which takes a char* and scans for a
+	// terminator - and the allocation used to be exactly FileSize, so those
+	// parses read past the end of the block. It never bit only because every
+	// config seen so far ends on the root object's '}', where the parser stops.
+	// Only the buffer WE allocate gets the extra byte; a caller-supplied one is
+	// sized by the caller and must not be written past.
+	bool owns_buffer = (*dest == NULL);
+	if (owns_buffer)
+		*dest = (char*)SYSTEM_MALLOC(size + 1);
 
 	count = fread(*dest, 1, size, file);
+	if (owns_buffer)
+		(*dest)[count] = '\0';
 	Log(5, "Read - %d FileSize - %d", count, size);
 
 	if (count != size) {
@@ -499,6 +592,84 @@ size_t T4PLoadFileAtRelativePath(const char* name, char** dest) {
 	FileClose(file);
 
 	return size;
+}
+
+// Bleed the glyph colour outwards into the transparent padding of a glyph
+// atlas, WITHOUT touching alpha. Prerequisite for sampling the page bilinearly.
+//
+// Measured with T4P_DEBUG_FONT_ATLAS: the classic font page has strictly binary
+// alpha (0 or 255, not one intermediate texel) while its RGB spans the full
+// luminance range - a hard silhouette with a soft border baked into COLOUR
+// inside it. Its transparent texels are alpha 0 with BLACK rgb.
+//
+// Sampling that bilinearly drags glyph edges toward black while their alpha
+// ramps - the classic unpremultiplied-alpha dark fringe, one atlas texel wide.
+// It is invisible on ~30px HUD text and glaring on the ~120px title-screen menu,
+// where one texel covers several screen pixels; a first attempt at bilinear was
+// reverted for exactly that. Filling the padding with the neighbouring glyph
+// colour makes the boundary blend colour-with-matching-colour, so only the
+// alpha ramps and the edge comes out clean at every size.
+//
+// Alpha is deliberately left alone: the silhouette must not change.
+static void BleedAtlasEdges(uint8_t *pixels, int32_t width, int32_t height, int32_t passes) {
+	const size_t count = (size_t)width * (size_t)height;
+	std::vector<uint8_t> opaque(count);
+	for (size_t i = 0; i < count; i++) {
+		opaque[i] = pixels[i * 4 + 3] != 0 ? 1 : 0;
+	}
+
+	for (int32_t pass = 0; pass < passes; pass++) {
+		std::vector<uint8_t> grown = opaque;
+		for (int32_t y = 0; y < height; y++) {
+			for (int32_t x = 0; x < width; x++) {
+				const size_t i = (size_t)y * width + x;
+				if (opaque[i]) {
+					continue;
+				}
+				int32_t r = 0, g = 0, b = 0, n = 0;
+				for (int32_t dy = -1; dy <= 1; dy++) {
+					for (int32_t dx = -1; dx <= 1; dx++) {
+						const int32_t sx = x + dx;
+						const int32_t sy = y + dy;
+						if (sx < 0 || sy < 0 || sx >= width || sy >= height) {
+							continue;
+						}
+						const size_t j = (size_t)sy * width + sx;
+						if (!opaque[j]) {
+							continue;
+						}
+						r += pixels[j * 4 + 0];
+						g += pixels[j * 4 + 1];
+						b += pixels[j * 4 + 2];
+						n++;
+					}
+				}
+				if (!n) {
+					continue;
+				}
+				pixels[i * 4 + 0] = (uint8_t)(r / n);
+				pixels[i * 4 + 1] = (uint8_t)(g / n);
+				pixels[i * 4 + 2] = (uint8_t)(b / n);
+				grown[i] = 1;
+			}
+		}
+		opaque.swap(grown);
+	}
+}
+
+int32_t ng_force_bump_mapping = -1;
+
+bool BumpMappingOn() {
+	// T4P_DEBUG_BUMP_MAPPING=0|1 overrides both, for an A/B of one scene.
+	const char* dbg = T4P_GETENV("T4P_DEBUG_BUMP_MAPPING");
+
+	if (dbg && *dbg)
+		return atoi(dbg) != 0;
+
+	if (ng_force_bump_mapping >= 0)
+		return ng_force_bump_mapping != 0;
+
+	return App.BumpMapping;
 }
 
 bool LoadTextures(int32_t RTPages, int32_t OTPages, int32_t BTPages) {
@@ -536,8 +707,10 @@ bool LoadTextures(int32_t RTPages, int32_t OTPages, int32_t BTPages) {
 		}
 
 		fread(CompressedData, compressedSize, 1, level_fp);
+		NGLevelDecryptBlock(CompressedData, uint32_t(compressedSize), 1);   // 32-bit textures = 1st block
 		Decompress(FileData, CompressedData, uint32_t(compressedSize), uint32_t(size));
 
+		// The 16-bit textures are the 2nd block; skipped, but it still counts.
 		compressedSize = size = 0;
 		fread(&size, sizeof(uint32_t), 1, level_fp);
 		fread(&compressedSize, sizeof(uint32_t), 1, level_fp);
@@ -615,7 +788,7 @@ bool LoadTextures(int32_t RTPages, int32_t OTPages, int32_t BTPages) {
 			if (i < (BTPages >> 1))
 				tSurf = CreateTexturePage(App.TextureSize, App.TextureSize, 0, (int32_t*)(TextureData + (i * skip * 0x10000)), 0, format);
 			else {
-				if (!App.BumpMapping)
+				if (!BumpMappingOn())
 					break;
 
 				tSurf = CreateTexturePage(App.BumpMapSize, App.BumpMapSize, 0, (int32_t*)(TextureData + (i * skip * 0x10000)), 0, format);
@@ -640,9 +813,30 @@ bool LoadTextures(int32_t RTPages, int32_t OTPages, int32_t BTPages) {
 		}
 
 		SYSTEM_FREE(TextureData);
+
+		Log(2, "LoadTextures: %d bump-mapped texture pages; bump mapping is %s (%s)", BTPages >> 1,
+		    BumpMappingOn() ? "on" : "off",
+		    T4P_GETENV("T4P_DEBUG_BUMP_MAPPING") ? "T4P_DEBUG_BUMP_MAPPING" :
+		    ng_force_bump_mapping >= 0 ? "the script's ForceBumpMapping=" : "the BumpMapping setting");
 	}
 
-	SYSTEM_FREE(pData);
+	// DO NOT free pData here. It is the whole decompressed 32-bit texture chunk
+	// (room pages, then object pages, 0x40000 bytes each), and a TRNG level can
+	// hide its font's glyph table in one of those pages - see
+	// game/trng/trng_font.cpp. We cannot extract it yet: the block's address
+	// comes from the FONT_GRAPHICS sprite, and sprites are not loaded until
+	// LoadSprites, well after this. The real engine has the same problem and
+	// solves it the same way, by keeping a copy of texture memory
+	// (GlobTomb4.pMemoriaTexture).
+	//
+	// So hand ownership to the globals below; LoadLevel frees them immediately
+	// after LoadSprites. Nothing is copied - this only delays a free - but it
+	// does hold the chunk (~32 MB on a big level) across room and object
+	// loading, which is why it is released as soon as the font is read rather
+	// than at the end of the level load.
+	NGReleaseRetainedTexturePages();
+	ng_retained_texture_pages = (uint8_t*)pData;
+	ng_retained_texture_page_count = RTPages + OTPages + BTPages;
 
 	compressedSize = size = 0;
 	fread(&size, sizeof(uint32_t), 1, level_fp);
@@ -651,6 +845,7 @@ bool LoadTextures(int32_t RTPages, int32_t OTPages, int32_t BTPages) {
 	CompressedData = (char*)SYSTEM_MALLOC(compressedSize);
 	FileData = (char*)SYSTEM_MALLOC(size);
 	fread(CompressedData, compressedSize, 1, level_fp);
+	NGLevelDecryptBlock(CompressedData, uint32_t(compressedSize), 3);   // font/sky pages = 3rd block
 	Decompress(FileData, CompressedData, uint32_t(compressedSize), uint32_t(size));
 	SYSTEM_FREE(CompressedData);
 
@@ -723,11 +918,70 @@ bool LoadTextures(int32_t RTPages, int32_t OTPages, int32_t BTPages) {
 	memcpy(TextureData, FileData, 0x40000);
 	FileData += 0x40000;
 
+	// The colour of this page's letters, through the table the classic path
+	// draws them with (InitFont has already run for this level) - what a
+	// neutral CL_WHITE text shows in the original when the level has no
+	// FONT_GRAPHICS font (game/trng/trng_font.h, log 976).
+	NGTextMeasureFontPageGlyphColour((const uint8_t *)TextureData,
+	                                 get_game_mod_level_font_info(gfCurrentLevel)->custom_font_table);
+
+
+	// T4P_DEBUG_FONT_ATLAS - what is actually in the glyph atlas? Decides
+	// whether text can be smoothed at all by filtering: an atlas whose alpha is
+	// binary has hard glyph edges by construction and only filtering can soften
+	// them, whereas antialiased alpha means the softness is already in the asset
+	// and something in our pipeline is discarding it.
+	if (T4P_GETENV("T4P_DEBUG_FONT_ATLAS")) {
+		const uint8_t *px = (const uint8_t *)TextureData;
+		int32_t a_zero = 0, a_full = 0, a_mid = 0;
+		int32_t rgb_levels[8] = {};
+		for (int32_t i = 0; i < 256 * 256; i++) {
+			uint8_t a = px[i * 4 + 3];
+			if (a == 0)        a_zero++;
+			else if (a == 255) a_full++;
+			else               a_mid++;
+			// luminance spread of the OPAQUE texels: a binary-alpha font can
+			// still be antialiased in COLOUR (dark border baked into rgb).
+			if (a != 0) {
+				int32_t lum = (px[i * 4 + 0] + px[i * 4 + 1] + px[i * 4 + 2]) / 3;
+				rgb_levels[lum >> 5]++;
+			}
+		}
+		fprintf(stderr, "FONT_ATLAS: 256x256  alpha: zero=%d full=%d INTERMEDIATE=%d\n", a_zero, a_full, a_mid);
+		fprintf(stderr, "FONT_ATLAS: opaque-texel luminance buckets (0-31,32-63,...): %d %d %d %d %d %d %d %d\n",
+		        rgb_levels[0], rgb_levels[1], rgb_levels[2], rgb_levels[3],
+		        rgb_levels[4], rgb_levels[5], rgb_levels[6], rgb_levels[7]);
+
+		// Also dump the page itself. "Is our text jagged?" and "are we even
+		// drawing the same glyphs the original does?" are different questions,
+		// and only looking at the atlas answers the second.
+		if (const char *dump_path = T4P_GETENV("T4P_DEBUG_FONT_ATLAS_DUMP")) {
+			FILE *f = fopen(dump_path, "wb");
+			if (f) {
+				fwrite(TextureData, 1, 256 * 256 * 4, f);
+				fclose(f);
+				fprintf(stderr, "FONT_ATLAS: raw BGRA8 256x256 written to %s\n", dump_path);
+			}
+		}
+		fflush(stderr);
+	}
 
 	Textures = (TEXTURE*)AddStruct(Textures, nTextures, sizeof(TEXTURE));
 	nTex = nTextures;
 	nTextures++;
-	tSurf = CreateTexturePage(256, 256, 0, (int32_t*)TextureData, RGB_Swizzle, 0);
+
+	// Bleed first, THEN sample bilinearly - the two go together. Bilinear alone
+	// was tried and reverted: it smoothed HUD text but put a chunky dark fringe
+	// on the title-screen menu, because the padding this bleed fills was black.
+	// See BleedAtlasEdges for the measurement behind it.
+	//
+	// ONE pass, not two. Bilinear's footprint is a single texel, so one is all
+	// it can sample; a second pass only pushes the glyph's dark border colour
+	// further into the padding, which the filter then smears into a wider, more
+	// obvious dark halo - visible as a chunkier drop shadow on the big menu
+	// text. More bleed is not better.
+	BleedAtlasEdges((uint8_t*)TextureData, 256, 256, 1);
+	tSurf = CreateTexturePage(256, 256, 0, (int32_t*)TextureData, RGB_Swizzle, 0, true);
 
 	Textures[nTex].tex = tSurf;
 	Textures[nTex].width = 256;
@@ -748,6 +1002,11 @@ bool LoadTextures(int32_t RTPages, int32_t OTPages, int32_t BTPages) {
 	Textures[nTex].width = 256;
 	Textures[nTex].height = 256;
 	Textures[nTex].bump = 0;
+
+	if (T4P_GETENV("T4P_DEBUG_PRINT_NTEXTURES")) {
+		fprintf(stderr, "T4P_DEBUG_PRINT_NTEXTURES: nTextures=%d (font=%d, sky=%d)\n", nTextures, nTextures - 2, nTextures - 1);
+		fflush(stderr);
+	}
 
 	SYSTEM_FREE(TextureData);
 	SYSTEM_FREE(pData);
@@ -853,7 +1112,8 @@ bool LoadRooms() {
 		if (r->num_meshes) {
 			size = sizeof(MESH_INFO) * r->num_meshes;
 			r->mesh = (MESH_INFO*)game_malloc(size);
-			increment_virtual_game_malloc_offset(22 * r->num_meshes);
+			// 20 bytes a static in the exe (0x472EFA: n * 5 * 4); this said 22 (log 1134).
+			increment_virtual_game_malloc_offset(20 * r->num_meshes);
 			memcpy(r->mesh, FileData, size);
 			FileData += size;
 
@@ -864,6 +1124,22 @@ bool LoadRooms() {
 			} else {
 				for (int32_t j = 0; j < r->num_meshes; j++) {
 					r->mesh[j].Flags = 1;
+				}
+			}
+
+			// T4P_DEBUG_STATIC_OCB="<level>:<room>:<mesh>:<flags>" - that static of
+			// that level gets those OCB flags (hex or decimal; bit 0, "visible", is
+			// kept on), as if the author had set them: a mine (0x80) in a water
+			// room, which no installed level has (log 1179).
+			if (const char* spec = T4P_GETENV("T4P_DEBUG_STATIC_OCB")) {
+				int32_t lv = -1, rn = -1, mi = -1;
+				uint32_t fl = 0;
+
+				if (sscanf(spec, "%d:%d:%d:%i", &lv, &rn, &mi, (int32_t*)&fl) == 4 && lv == gfCurrentLevel &&
+				        rn == i && mi >= 0 && mi < r->num_meshes) {
+					r->mesh[mi].Flags = (int16_t)(fl | 1);
+					fprintf(stderr, "T4P_DEBUG_STATIC_OCB: level %d room %d mesh %d slot %d flags 0x%04x\n", lv, rn, mi,
+					        (int32_t)r->mesh[mi].static_number, (uint32_t)(uint16_t)r->mesh[mi].Flags);
 				}
 			}
 		} else {
@@ -892,6 +1168,26 @@ bool LoadRooms() {
 		r->bottom = 0;
 		r->item_number = NO_ITEM;
 		r->fx_number = NO_ITEM;
+		// What tomb4.exe's ProcessRoomData (0x46F8D0, with 0x471370) takes from
+		// game_malloc for this room, for the simulated offset of the item array
+		// (log 1134). Nothing for a room without vertices; else 12 bytes a vertex,
+		// 12 a face (quads and triangles), 12 a vertex, twice 4 a vertex, and 86 a
+		// light. The counts as the file has them: data[0] vertices of 6 words, a
+		// quad count, quads of 5 words, a triangle count.
+		if (r->data[0]) {
+			const int32_t nv = r->data[0];
+			const int32_t nq = r->data[1 + 6 * nv];
+			const int32_t nt = r->data[2 + 6 * nv + 5 * nq];
+
+			increment_virtual_game_malloc_offset((size_t)nv * 12);
+			increment_virtual_game_malloc_offset((size_t)(nq + nt) * 12);
+			increment_virtual_game_malloc_offset((size_t)nv * 12);
+			increment_virtual_game_malloc_offset((size_t)nv * 4);
+			increment_virtual_game_malloc_offset((size_t)nv * 4);
+
+			if (r->num_lights)
+				increment_virtual_game_malloc_offset((size_t)r->num_lights * 86);
+		}
 		ProcessRoomData(r, using_multi_color_fog_bulbs);
 	}
 
@@ -899,6 +1195,7 @@ bool LoadRooms() {
 	size = *(int32_t*)FileData;
 	FileData += sizeof(int32_t);
 	floor_data = (int16_t*)game_malloc(2 * size);
+	num_floor_data = size;
 	increment_virtual_game_malloc_offset(2 * size);
 	memcpy(floor_data, FileData, 2 * size);
 	FileData += sizeof(int16_t) * size;
@@ -916,6 +1213,7 @@ bool LoadObjects() {
 	Log(2, "LoadObjects");
 	memset(objects, 0, sizeof(objects));
 	memset(static_objects, 0, sizeof(STATIC_INFO) * NUMBER_STATIC_OBJECTS);
+	memset(static_object_loaded, 0, sizeof(bool) * NUMBER_STATIC_OBJECTS);
 
 	size = *(int32_t*)FileData;
 	if (size <= 0) {
@@ -1007,6 +1305,7 @@ bool LoadObjects() {
 	size = *(int32_t*)FileData;
 	FileData += sizeof(int32_t);
 	commands = (int16_t*)game_malloc(sizeof(int16_t) * size);
+	num_command_words = size;
 	increment_virtual_game_malloc_offset(sizeof(int16_t) * size);
 
 	memcpy(commands, FileData, sizeof(int16_t) * size);
@@ -1015,6 +1314,7 @@ bool LoadObjects() {
 	size = *(int32_t*)FileData;
 	FileData += sizeof(int32_t);
 	bones = (int32_t*)game_malloc(sizeof(int32_t) * size);
+	num_bones = size;
 	increment_virtual_game_malloc_offset(sizeof(int32_t) * size);
 
 	memcpy(bones, FileData, sizeof(int32_t) * size);
@@ -1023,6 +1323,7 @@ bool LoadObjects() {
 	size = *(int32_t*)FileData;
 	FileData += sizeof(int32_t);
 	frames = (int16_t*)game_malloc(sizeof(int16_t) * size);
+	num_frame_words = size;
 	increment_virtual_game_malloc_offset(sizeof(int16_t) * size);
 
 	memcpy(frames, FileData, sizeof(int16_t) * size);
@@ -1058,6 +1359,30 @@ bool LoadObjects() {
 		obj->loaded = 1;
 	}
 
+	// T4P_DEBUG_LEND_MODEL="<slot>:<source slot>[,...]" (log 1102): give a slot the
+	// level does not carry another slot's model (meshes, skeleton, animations), as if
+	// the level had it - before any set-up, so the slot's own routines are set up on
+	// it. To run an object no installed level carries (TRNG's mini-sub, 486) on a
+	// stand-in body. The skeleton is SHARED with the source: bone flags a set-up adds
+	// reach the source's items too. Test runs only.
+	if (const char* dbg_lend = T4P_GETENV("T4P_DEBUG_LEND_MODEL")) {
+		for (const char* p = dbg_lend; p && *p; p = strchr(p, ',') ? strchr(p, ',') + 1 : NULL) {
+			int32_t dst = -1, src = -1;
+
+			if (sscanf(p, "%d:%d", &dst, &src) == 2 && dst >= 0 && dst < NUMBER_OBJECTS && src >= 0 &&
+			        src < NUMBER_OBJECTS && objects[src].loaded && !objects[dst].loaded) {
+				objects[dst].nmeshes = objects[src].nmeshes;
+				objects[dst].mesh_index = objects[src].mesh_index;
+				objects[dst].bone_index = objects[src].bone_index;
+				objects[dst].frame_base = objects[src].frame_base;
+				objects[dst].anim_index = objects[src].anim_index;
+				objects[dst].loaded = 1;
+				fprintf(stderr, "T4P_DEBUG_LEND_MODEL: slot %d gets slot %d's model (%d meshes, animations from %d)\n", dst,
+				        src, (int32_t)objects[src].nmeshes, (int32_t)objects[src].anim_index);
+			}
+		}
+	}
+
 	CreateSkinningData();
 
 	for (int32_t i = 0; i < NUMBER_OBJECTS; i++) {
@@ -1084,6 +1409,7 @@ bool LoadObjects() {
 		slot = *(int32_t*)FileData;
 		FileData += sizeof(int32_t);
 		stat = &static_objects[slot];
+		static_object_loaded[slot] = true;
 
 		stat->mesh_number = *(int16_t*)FileData;
 		FileData += sizeof(int16_t);
@@ -1119,6 +1445,7 @@ bool LoadSprites() {
 	num_sprites = *(int32_t*)FileData;
 	FileData += sizeof(int32_t);
 	spriteinfo = (SPRITESTRUCT*)game_malloc(sizeof(SPRITESTRUCT) * num_sprites);
+	spriteinfo_count = num_sprites;
 	increment_virtual_game_malloc_offset(24 * num_sprites);
 
 	for (int32_t i = 0; i < num_sprites; i++) {
@@ -1154,6 +1481,7 @@ bool LoadSprites() {
 		if (slot >= NUMBER_OBJECTS) {
 			slot -= NUMBER_OBJECTS;
 			stat = &static_objects[slot];
+			static_object_loaded[slot] = true;
 			stat->mesh_number = *(int16_t*)FileData;
 			FileData += sizeof(int16_t);
 			stat->mesh_number = *(int16_t*)FileData;
@@ -1176,8 +1504,11 @@ bool LoadCameras() {
 	number_cameras = *(int32_t*)FileData;
 	FileData += sizeof(int32_t);
 
+	// One record more than the level has: the camera Plugin_Drones makes for itself (log 1318).
+	camera.fixed = (OBJECT_VECTOR*)game_malloc((number_cameras + 1) * sizeof(OBJECT_VECTOR));
+	memset(&camera.fixed[number_cameras], 0, sizeof(OBJECT_VECTOR));
+
 	if (number_cameras) {
-		camera.fixed = (OBJECT_VECTOR*)game_malloc(number_cameras * sizeof(OBJECT_VECTOR));
 		increment_virtual_game_malloc_offset(16 * number_cameras);
 
 		memcpy(camera.fixed, FileData, number_cameras * sizeof(OBJECT_VECTOR));
@@ -1228,6 +1559,7 @@ bool LoadBoxes() {
 	size = *(int32_t*)FileData;
 	FileData += sizeof(int32_t);
 	overlap = (uint16_t*)game_malloc(sizeof(uint16_t) * size);
+	num_overlaps = size;
 	increment_virtual_game_malloc_offset(sizeof(uint16_t) * size);
 
 	memcpy(overlap, FileData, sizeof(uint16_t) * size);
@@ -1272,6 +1604,7 @@ bool LoadAnimatedTextures() {
 
 	memcpy(aranges, FileData, num_anim_ranges * 2);
 	FileData += num_anim_ranges * sizeof(int16_t);
+	num_anim_range_words = num_anim_ranges;
 	nAnimUVRanges = *(int8_t*)FileData;
 	FileData += sizeof(int8_t);
 	return true;
@@ -1288,6 +1621,7 @@ bool LoadTextureInfos() {
 	val = *(int32_t*)FileData;
 	FileData += sizeof(int32_t);
 	Log(5, "Texture Infos : %d", val);
+	num_textinfo = val;
 	textinfo = (TEXTURESTRUCT*)game_malloc(val * sizeof(TEXTURESTRUCT));
 	increment_virtual_game_malloc_offset(val * 38);
 
@@ -1324,12 +1658,23 @@ bool LoadItems() {
 	num_items = *(int32_t*)FileData;
 	FileData += 4;
 
+	// Set before the early return, so a level without items keeps no other level's
+	// offset (log 1134).
+	vanilla_item_malloc_offset = get_virtual_game_malloc_offset();
+
 	if (!num_items) {
 		return true;
 	}
 
 	// TRLE: increased item limit
-	vanilla_item_malloc_offset = get_virtual_game_malloc_offset();
+	// T4P_DEBUG_EXE_ITEM_OFFSET (log 1134): where tomb4.exe's item array starts in
+	// its level buffer (malloc_buffer) for this level, as simulated above - what an
+	// item pointer minus malloc_buffer is in a save the original writes.
+	if (T4P_GETENV("T4P_DEBUG_EXE_ITEM_OFFSET")) {
+		fprintf(stderr, "EXE_ITEM_OFFSET: level %d items at malloc_buffer + %#zx (%zu), %d items\n", (int32_t)gfCurrentLevel,
+		        vanilla_item_malloc_offset, vanilla_item_malloc_offset, num_items);
+		fflush(stderr);
+	}
 	items = (ITEM_INFO*)game_malloc(ITEM_COUNT * sizeof(ITEM_INFO));
 	increment_virtual_game_malloc_offset(VANILLA_ITEM_COUNT * TR4_VANILLA_ITEM_STRUCT_SIZE);
 
@@ -1367,6 +1712,23 @@ bool LoadItems() {
 		FileData += sizeof(int16_t);
 	}
 
+	// T4P_DEBUG_ITEM_SLOT="<item>:<slot>[,<item>:<slot>...]" (log 861): put a
+	// level item on another slot before it is initialised - to run a model the
+	// level carries but never places (Kitten level 2's slot 428) as a level item,
+	// which the item hooks and the savegame take. Only when the level has that
+	// slot's model.
+	if (const char* dbg_slot = T4P_GETENV("T4P_DEBUG_ITEM_SLOT")) {
+		for (const char* p = dbg_slot; p && *p; p = strchr(p, ',') ? strchr(p, ',') + 1 : NULL) {
+			int32_t di = -1, ds = -1;
+			if (sscanf(p, "%d:%d", &di, &ds) == 2 && di >= 0 && di < num_items && ds >= 0 && ds < NUMBER_OBJECTS &&
+			        objects[ds].loaded) {
+				fprintf(stderr, "T4P_DEBUG_ITEM_SLOT: item %d (slot %d) put on slot %d\n", di,
+				        (int32_t)items[di].object_number, ds);
+				items[di].object_number = (int16_t)ds;
+			}
+		}
+	}
+
 	for (int32_t i = 0; i < num_items; i++) {
 		InitialiseItem(i);
 	}
@@ -1377,6 +1739,12 @@ bool LoadItems() {
 		for (int32_t j = 0; j < r->num_meshes; j++) {
 			x = (r->mesh[j].x - r->x) >> 10;
 			z = (r->mesh[j].z - r->z) >> 10;
+
+			// A static that stands outside its room (125 in 29 installed levels):
+			// the exe indexes the floor all the same and can set the stopper bit in
+			// the memory beside it (log 1048).
+			if (x < 0 || x >= r->y_size || z < 0 || z >= r->x_size)
+				continue;
 
 			floor = &(r->floor[x * r->x_size + z]);
 
@@ -1400,7 +1768,18 @@ bool LoadItems() {
 }
 
 bool LoadCinematic() {
+	// The stock engine steps over this word. TRNG replaces the step (Patch_62,
+	// 1.3.0.7 DLL 0x100d5c47) and takes a non-zero word as the level's global
+	// sound map of 2048 entries, as chunk 0x800d's bit 1 also says - NGLE
+	// writes 2048 here. Every installed level that has one has the other
+	// (census of 2026-12-15, log 1139), so this only matters for a level that
+	// does not.
+	const uint16_t word = *(uint16_t*)FileData;
 	FileData += sizeof(int16_t);
+	if (ng_script_is_trng && word != 0 && !ng_level_info[gfCurrentLevel].is_using_global_sound_map) {
+		NGLevelSetGlobalSoundMap(gfCurrentLevel);
+		Log(2, "LoadCinematic: the word before the sound map is %d, chunk 0x800d did not say so - global sound map (TRNG's Patch_62)", word);
+	}
 	return true;
 }
 
@@ -1410,13 +1789,41 @@ bool LoadAIInfo() {
 	num_ai = *(int32_t*)FileData;
 	FileData += sizeof(int32_t);
 
-	if (num_ai) {
-		nAIObjects = (int16_t)num_ai;
-		AIObjects = (AIOBJECT*)game_malloc(sizeof(AIOBJECT) * num_ai);
+	// T4P_DEBUG_ADD_AI_OBJECT="<object>,<x>,<y>,<z>,<room>,<ocb>,<flags>[;...]"
+	// (log 875): AI objects added to every level loaded, after the file's -
+	// for a creature that reads them where no installed level has any. The
+	// virtual allocation offset stays the file's.
+	AIOBJECT extra[16];
+	int32_t num_extra = 0;
+	if (const char* dbg_ai = T4P_GETENV("T4P_DEBUG_ADD_AI_OBJECT")) {
+		for (const char* p = dbg_ai; p && *p && num_extra < 16; p = strchr(p, ';') ? strchr(p, ';') + 1 : NULL) {
+			int32_t o, x, y, z, rn, ocb, fl;
+			if (sscanf(p, "%d,%d,%d,%d,%d,%d,%d", &o, &x, &y, &z, &rn, &ocb, &fl) == 7) {
+				AIOBJECT* a = &extra[num_extra++];
+				memset(a, 0, sizeof(*a));
+				a->object_number = (int16_t)o;
+				a->x = x;
+				a->y = y;
+				a->z = z;
+				a->room_number = (int16_t)rn;
+				a->trigger_flags = (int16_t)ocb;
+				a->flags = (int16_t)fl;
+				fprintf(stderr, "T4P_DEBUG_ADD_AI_OBJECT: AI object %d at (%d,%d,%d) room %d OCB %d flags %#x\n", o, x,
+				        y, z, rn, ocb, fl);
+			}
+		}
+	}
+
+	if (num_ai || num_extra) {
+		nAIObjects = (int16_t)(num_ai + num_extra);
+		AIObjects = (AIOBJECT*)game_malloc(sizeof(AIOBJECT) * (num_ai + num_extra));
 		increment_virtual_game_malloc_offset(24 * num_ai);
 
 		memcpy(AIObjects, FileData, sizeof(AIOBJECT) * num_ai);
 		FileData += sizeof(AIOBJECT) * num_ai;
+		if (num_extra) {
+			memcpy(AIObjects + num_ai, extra, sizeof(AIOBJECT) * num_extra);
+		}
 	}
 
 	return true;
@@ -1451,6 +1858,7 @@ bool LoadSamples() {
 	increment_virtual_game_malloc_offset(MAX_SAMPLES * sizeof(int16_t));
 
 	memcpy(sample_lut, FileData, max_samples * sizeof(int16_t));
+	sample_lut_size = max_samples;
 	FileData += max_samples * sizeof(int16_t);
 	num_sample_infos = *(int32_t*)FileData;
 	FileData += sizeof(int32_t);
@@ -1465,6 +1873,7 @@ bool LoadSamples() {
 	increment_virtual_game_malloc_offset(8 * num_sample_infos);
 
 	memcpy(sample_infos, FileData, sizeof(SAMPLE_INFO) * num_sample_infos);
+	sample_info_count = num_sample_infos;
 	FileData += sizeof(SAMPLE_INFO) * num_sample_infos;
 	num_samples = *(int32_t*)FileData;
 	FileData += sizeof(int32_t);
@@ -1488,21 +1897,30 @@ bool LoadSamples() {
 		Log(1, "Maximum sample buffers overrun!");
 	}
 
+	// The exe (0x4745E4 .. 0x474635) reads each sample whole, comp_size bytes, into its buffer - 256 KB in the TRLE exe and in
+	// TRNG's (patch_resizeSoundSfxBuffers, 768 KB, is newer than every DLL a game ships), so a larger sample runs past it - and
+	// makes a DirectSound buffer of the size the sample's own header names (0x471B30). Here the buffer grows to the sample
+	// (SampleBuffer), and the file is set to the next sample's start after each one, whatever its header says. Until log 1089
+	// a sample of 1 MB or more was left out ("Sample buffer overrun!") and its bytes were not stepped over, so every sample
+	// after it was read from the wrong place: Beyond the Basics' sounds 372 - 382 - 372 a looped ambience of 28.9 seconds,
+	// placed 20 times in Challenge of the Highpriest - were silent in 16 levels of 8 games.
 	for (int32_t i = 0; i < num_samples; i++) {
 		fread(&uncomp_size, sizeof(uint32_t), 1, level_fp);
 		fread(&comp_size, sizeof(uint32_t), 1, level_fp);
+		const long sample_start = ftell(level_fp);
 
 		if (get_game_mod_global_info()->tr_use_adpcm_audio) {
-			if (comp_size < (DECOMPRESS_BUFFER_LEN + 0x5A)) {
-				fread(samples_buffer, comp_size, 1, level_fp);
+			char* buffer = comp_size > 0 ? SampleBuffer((size_t)comp_size) : nullptr;
 
-				if (!DXCreateSampleADPCM(samples_buffer, comp_size, uncomp_size, i)) {
+			if (buffer) {
+				fread(buffer, comp_size, 1, level_fp);
+
+				if (!DXCreateSampleADPCM(buffer, comp_size, uncomp_size, i)) {
 					FreeSampleDecompress();
 					return false;
 				}
 			} else {
-				platform_fatal_error("Sample buffer overrun!");
-				return false;
+				Log(1, "Sample %d: %d bytes, not read", i, comp_size);
 			}
 		} else {
 			T4PLUS_RIFF_HEADER header;
@@ -1536,27 +1954,25 @@ bool LoadSamples() {
 			fread(&chunk_2_size, sizeof(chunk_2_size), 1, level_fp);
 			read_bytes += sizeof(chunk_2_size);
 
-			if (chunk_2_size > 0 && chunk_2_size < DECOMPRESS_BUFFER_LEN) {
-				memset(samples_buffer, 0x00, DECOMPRESS_BUFFER_LEN);
+			// The data chunk's own size, as the exe takes it - but no more than the sample has in the file: a header naming
+			// more would have the exe copy whatever lay past it in its buffer (no installed game has one; log 1089).
+			const int32_t in_file = comp_size - read_bytes;
+			const int32_t size = chunk_2_size < in_file ? chunk_2_size : in_file;
+			char* buffer = size > 0 ? SampleBuffer((size_t)size) : nullptr;
 
-				int32_t remainder = comp_size - (read_bytes + chunk_2_size);
+			if (buffer) {
+				fread(buffer, size, 1, level_fp);
 
-				if (remainder < 0) {
-					fread(samples_buffer, chunk_2_size + remainder, 1, level_fp);
-				} else {
-					fread(samples_buffer, chunk_2_size, 1, level_fp);
-					fseek(level_fp, remainder, SEEK_CUR);
-				}
-				read_bytes += chunk_2_size;
-
-				if (!DXCreateSample(samples_buffer, chunk_2_size, wav_format.samples_per_second, i)) {
+				if (!DXCreateSample(buffer, size, wav_format.samples_per_second, i)) {
 					FreeSampleDecompress();
 					return false;
 				}
 			} else {
-				Log(1, "Sample buffer overrun!");
+				Log(1, "Sample %d: its data chunk says %d bytes, %d in the file - not read", i, chunk_2_size, in_file);
 			}
 		}
+
+		fseek(level_fp, sample_start + (long)comp_size, SEEK_SET);
 	}
 
 	FreeSampleDecompress();
@@ -1572,7 +1988,8 @@ void S_GetUVRotateTextures() {
 	for (int32_t i = 0; i < nAnimUVRanges; i++, pRange++) {
 		for (int32_t j = (int32_t)*(pRange++); j >= 0; j--, pRange++) {
 			tex = &textinfo[*pRange];
-			AnimatingTexturesV[i][j][0] = tex->v1;
+			if (i < 16 && j < 8)   // the table's size; a TRNG game does not come here
+				AnimatingTexturesV[i][j][0] = tex->v1;
 		}
 
 		pRange--;

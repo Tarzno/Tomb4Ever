@@ -11,7 +11,7 @@
 #include "../../../tomb4/mod_config.h"
 
 static BITE_INFO dog_bite = { 0, 0, 100, 3 };
-static int8_t DeathAnims[4] = { 20, 21, 22, 21 };
+static int8_t DeathAnims[4] = { 20, 21, 22, 20 };   // exe file offset 0xAB100 (after dog_bite); the decomp had 21 last
 
 void InitialiseDog(int16_t item_number) {
 	ITEM_INFO* item;

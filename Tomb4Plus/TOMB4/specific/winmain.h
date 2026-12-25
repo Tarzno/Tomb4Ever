@@ -6,6 +6,10 @@
 
 extern SDL_Window* sdl_window;
 
+// TRNG WindowTitle= (log 628): the game thread asks, the main thread's event
+// loop applies it (SDL window calls belong there on macOS). NULL/empty resets
+// the default title.
+void SDLRequestWindowTitle(const char *title);
 float SDLFrameRate();
 void SDLDisplayString(int32_t x, int32_t y, char* string, ...);
 void ClearSurfaces();

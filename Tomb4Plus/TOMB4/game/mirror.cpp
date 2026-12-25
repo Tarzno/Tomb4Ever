@@ -7,15 +7,20 @@
 #include "hair.h"
 #include "lara.h"
 #include "gameflow.h"
+#include "trng/trng_flep_patches.h"
 #include "../tomb4/tomb4plus/t4plus_mirror.h"
 
 void Draw_Mirror_Lara(int32_t mirror_id) {
 	HAIR_STRUCT* hair;
 	GUNSHELL_STRUCT* gunshell;
+	// TRNG's MIR_INVERSE_WEST: Lara turned, not reflected - no scale by -1, the faces' usual side, light of its own
+	// (MirrorLara, 1.3.0.7 0x100c3b78: `cmp [MirrorType],3` at its four calls; log 1243).
+	const bool is_double = t4p_mirror_info[mirror_id].direction == T4_MIR_DOUBLE;
 
 	hair = &hairs[0][0];
 
-	for (int32_t i = 0; i < 6; i++) {
+	// (how many hair nodes: TRNG's MirrorLara 13, else the game's exe 0x454CB7 - logs 820, 1086)
+	for (int32_t i = 0; i < T4PMirrorHairNodes(); i++) {
 		hair->pos = T4PMirrorRotated3DPosOnPlane(&t4p_mirror_info[mirror_id], hair->pos);
 		hair++;
 	}
@@ -29,11 +34,21 @@ void Draw_Mirror_Lara(int32_t mirror_id) {
 	}
 
 	lara_item->pos = T4PMirrorInverted3DPosOnPlane(&t4p_mirror_info[mirror_id], lara_item->pos);
-	CalcLaraMatrices(2);
-	SetCullCW();
-	DrawLara(lara_item, true);
-	DrawGunshells();
-	SetCullCCW();
+
+	if (is_double) {
+		CalcLaraMatrices(0);
+		T4PBeginLaraDouble(mirror_id);
+		DrawLara(lara_item, false);
+		DrawGunshells();
+		T4PEndLaraDouble(mirror_id);
+	} else {
+		CalcLaraMatrices(2);
+		SetCullCW();
+		DrawLara(lara_item, true);
+		DrawGunshells();
+		SetCullCCW();
+	}
+
 	lara_item->pos = T4PMirrorInverted3DPosOnPlane(&t4p_mirror_info[mirror_id], lara_item->pos);
 	phd_PushMatrix();
 
@@ -81,7 +96,8 @@ void Draw_Mirror_Lara(int32_t mirror_id) {
 
 	hair = &hairs[0][0];
 
-	for (int32_t i = 0; i < 6; i++) {
+	// (how many hair nodes: TRNG's MirrorLara 13, else the game's exe 0x454CB7 - logs 820, 1086)
+	for (int32_t i = 0; i < T4PMirrorHairNodes(); i++) {
 		hair->pos = T4PMirrorRotated3DPosOnPlane(&t4p_mirror_info[mirror_id], hair->pos);
 		hair++;
 	}

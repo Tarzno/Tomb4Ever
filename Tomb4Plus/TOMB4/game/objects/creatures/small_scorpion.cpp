@@ -13,6 +13,7 @@
 #include "../../gameflow.h"
 #include "../../../tomb4/mod_config.h"
 #include "../../../tomb4/tomb4plus/t4plus_objects.h"
+#include "../../trng/trng_flep_patches.h"
 
 static BITE_INFO s_stinger{ 0, 0, 0, 8 };
 static BITE_INFO s_pincer{ 0, 0, 0, 23 };
@@ -73,7 +74,14 @@ void SmallScorpionControl(int16_t item_number) {
 				scorpion->maximum_turn = 0;
 				scorpion->flags = 0;
 
-				if (info.distance > 0x1C6E39)
+				// STOP -> WALK range. The exe's SmallScorpionControl uses 0x1C639
+				// (~341 units); 0x1C6E39 (~1365) is the BIG scorpion's constant and
+				// was mistakenly transcribed here. With the too-large value the small
+				// scorpion (e.g. AnotherBloodyChristmas' "Jingle Hell Rock" pickaxe
+				// gnome, a SMALL_SCORPION reskin) never re-approaches once within
+				// 1365 units: it stops and swings from out of reach, dealing no
+				// damage. 0x1C639 makes it close to melee range like the original.
+				if (info.distance > 0x1C639)
 					item->goal_anim_state = 2;
 				else if (info.bite) {
 					scorpion->maximum_turn = DEGREES_TO_ROTATION(6);
@@ -124,8 +132,22 @@ void SmallScorpionControl(int16_t item_number) {
 						if (item->current_anim_state == 5) {
 							// Tomb4Plus
 							MOD_LEVEL_CREATURE_INFO *creature_info = get_game_mod_level_creature_info(gfCurrentLevel);
-							if (creature_info->small_scorpion_is_poisonous)
-								lara.dpoisoned += creature_info->small_scorpion_poison_strength;
+							bool poisonous = creature_info->small_scorpion_is_poisonous;
+							int32_t strength = creature_info->small_scorpion_poison_strength;
+							// FLEP "Remove Small Scorpion poison hack" (log 920): the
+							// game's exe names the level the poison starts after and
+							// its strength (trng_flep_patches.h).
+							const NG_FLEP_EXE_PATCHES *flep = NGFlepExePatches();
+							if (flep->small_scorpion_poison_patched) {
+								poisonous = gfCurrentLevel > flep->small_scorpion_poison_above_level;
+								strength = flep->small_scorpion_poison_strength;
+							}
+							if (poisonous)
+								lara.dpoisoned = (int16_t)(lara.dpoisoned + strength);
+							if (T4P_GETENV("T4P_DEBUG_SCORPION_POISON"))
+								fprintf(stderr, "SCORPION_POISON: gc=%d item=%d level=%d sting: poisonous=%d strength=%d (exe patched=%d) -> dpoisoned=%d hp=%d\n",
+								        (int32_t)GlobalCounter, (int32_t)item_number, (int32_t)gfCurrentLevel, (int32_t)poisonous, strength,
+								        (int32_t)flep->small_scorpion_poison_patched, (int32_t)lara.dpoisoned, (int32_t)lara_item->hit_points);
 
 							CreatureEffectT(item, &s_stinger, 3, item->pos.y_rot + 0x8000, DoBloodSplat);
 						} else

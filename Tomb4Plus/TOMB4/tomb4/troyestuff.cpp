@@ -112,7 +112,8 @@ bool Page0(int32_t& num, int32_t textY, uint32_t selection) {
 	strcpy(buffer, tomb4.footprints ? "on" : "off");
 	PrintString(phd_centerx + (phd_centerx >> 1), YPOS, CHECK_SEL(6), buffer, 0);
 
-	strcpy(buffer, tomb4.shadow_mode == SHADOW_MODE_ORIGINAL ?
+	strcpy(buffer, tomb4.shadow_mode == SHADOW_MODE_GAME ?
+	       "as the game" : tomb4.shadow_mode == SHADOW_MODE_ORIGINAL ?
 	       "original" : tomb4.shadow_mode == SHADOW_MODE_CIRCLE ?
 	       "circle" : tomb4.shadow_mode == SHADOW_MODE_PSX_CIRCLE ?
 	       "faded circle" : "PSX");
@@ -419,8 +420,7 @@ bool Page1(int32_t& num, int32_t textY, uint32_t selection) {
 	strcpy(buffer, tomb4.static_lighting ? "on" : "off");
 	PrintString(phd_centerx + (phd_centerx >> 1), YPOS, CHECK_SEL(6), buffer, 0);
 
-	strcpy(buffer, tomb4.reverb == REVERB_OFF ?
-	       "off" : tomb4.reverb == REVERB_LARA_ROOM ? "Lara room" : "Camera room");
+	strcpy(buffer, tomb4.reverb == REVERB_OFF ? "off" : "as the game");
 	PrintString(phd_centerx + (phd_centerx >> 1), YPOS, CHECK_SEL(6), buffer, 0);
 
 	sprintf(buffer, "%i", tomb4.minimum_clip_range);

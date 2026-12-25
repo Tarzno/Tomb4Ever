@@ -10,12 +10,26 @@ void BridgeTilt1Floor(ITEM_INFO* item, int32_t x, int32_t y, int32_t z, int32_t*
 void BridgeTilt1Ceiling(ITEM_INFO* item, int32_t x, int32_t y, int32_t z, int32_t* height);
 void BridgeTilt2Floor(ITEM_INFO* item, int32_t x, int32_t y, int32_t z, int32_t* height);
 void BridgeTilt2Ceiling(ITEM_INFO* item, int32_t x, int32_t y, int32_t z, int32_t* height);
+void BridgeTilt3Floor(ITEM_INFO* item, int32_t x, int32_t y, int32_t z, int32_t* height);
+void BridgeTilt3Ceiling(ITEM_INFO* item, int32_t x, int32_t y, int32_t z, int32_t* height);
+void BridgeTilt4Floor(ITEM_INFO* item, int32_t x, int32_t y, int32_t z, int32_t* height);
+void BridgeTilt4Ceiling(ITEM_INFO* item, int32_t x, int32_t y, int32_t z, int32_t* height);
+void StockBridgeFlatFloor(ITEM_INFO* item, int32_t x, int32_t y, int32_t z, int32_t* height);
+void StockBridgeFlatCeiling(ITEM_INFO* item, int32_t x, int32_t y, int32_t z, int32_t* height);
+void StockBridgeTilt1Floor(ITEM_INFO* item, int32_t x, int32_t y, int32_t z, int32_t* height);
+void StockBridgeTilt1Ceiling(ITEM_INFO* item, int32_t x, int32_t y, int32_t z, int32_t* height);
+void StockBridgeTilt2Floor(ITEM_INFO* item, int32_t x, int32_t y, int32_t z, int32_t* height);
+void StockBridgeTilt2Ceiling(ITEM_INFO* item, int32_t x, int32_t y, int32_t z, int32_t* height);
+void BridgeCustomFloor(ITEM_INFO* item, int32_t x, int32_t y, int32_t z, int32_t* height);
+void BridgeCustomCeiling(ITEM_INFO* item, int32_t x, int32_t y, int32_t z, int32_t* height);
 void StatuePlinthCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll);
 void TriggerRopeFlame(PHD_VECTOR* pos);
 void ControlBurningRope(int16_t item_number);
 void BurningRopeCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll);
 void ControlWaterfall(int16_t item_number);
 void AnimateWaterfalls();
+// Customize=CUST_WATERFALL_SPEED: the raw script word (log 782).
+void NGSetWaterfallSpeed(int32_t level, uint16_t pixel_scroll);
 void ControlTriggerTriggerer(int16_t item_number);
 void PoleCollision(int16_t item_num, ITEM_INFO* l, COLL_INFO* coll);
 void ControlAnimatingSlots(int16_t item_number);
@@ -274,7 +288,9 @@ enum object_types {
 
 	CLASSIC_ROLLINGBALL,
 
-	NEW_SLOT6, NEW_SLOT7, NEW_SLOT8, NEW_SLOT9, NEW_SLOT10, NEW_SLOT11, NEW_SLOT12, NEW_SLOT13,
+	NEW_SLOT6,
+	CUSTOM_LARA,   // 508, the SDK's later name of NEW_SLOT7: flipeffects 422 / 423 play its animations (log 1248)
+	NEW_SLOT8, NEW_SLOT9, NEW_SLOT10, NEW_SLOT11, NEW_SLOT12, NEW_SLOT13,
 	NEW_SLOT14, NEW_SLOT15, NEW_SLOT16, NEW_SLOT17, NEW_SLOT18,
 
 	NUMBER_OBJECTS

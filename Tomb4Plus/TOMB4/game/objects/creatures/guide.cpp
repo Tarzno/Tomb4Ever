@@ -61,6 +61,14 @@ void GuideControl(int16_t item_number) {
 	torso_y = 0;
 
 	if (item->item_flags[1] == 2) {
+		// TEMP DEBUG (Van Croy head-flame repro): is the guide's lit-torch
+		// block running, on which item, and where is it standing?
+		if (T4P_GETENV("T4P_DEBUG_FLAME_TRACE") && !(GlobalCounter % 15)) {
+			fprintf(stderr, "FLAMETRACE: guide torch item=%d pos=(%d,%d,%d) room=%d status=%d invisible-drawn=%d\n",
+			        item_number, item->pos.x_pos, item->pos.y_pos, item->pos.z_pos,
+			        item->room_number, item->status, item->after_death);
+			fflush(stderr);
+		}
 		rnd = GetRandomControl();
 		r = 255 - ((rnd >> 4) & 0x1F);
 		g = 192 - ((rnd >> 6) & 0x1F);
@@ -119,7 +127,21 @@ void GuideControl(int16_t item_number) {
 			if (baddie_slots[i].item_num != NO_ITEM && baddie_slots[i].item_num != item_number) {
 				ITEM_INFO* candidate = &items[baddie_slots[i].item_num];
 
-				if (candidate->object_number != GUIDE && abs(candidate->pos.y_pos - item->pos.y_pos) <= HALF_BLOCK_SIZE) {
+				// Skip DEAD creatures. The stock tomb4 scan (0x4061c6..) has no
+				// hit_points test because it assumes a dead creature has already
+				// left baddie_slots (CreatureDie -> DisableBaddieAI). The AHMET
+				// breaks that assumption: its faithful revive mechanic holds the
+				// corpse at the end of its death animation (AhmetControl:
+				// `frame = frame_end-1; return;`) and never disables its AI, so a
+				// dead Ahmet lingers in baddie_slots. The guide then locks onto it
+				// as a "target": it can never attack it (info.bite needs
+				// enemy->hit_points > 0) and, because a target sits inside 0x100000,
+				// the STOP state never walks either - a permanent freeze. This is
+				// what stalled the escort ("Jasper") beside the burning Ahmet at the
+				// brazier in AnotherBloodyChristmas "Jingle Hell Rock". Excluding
+				// hit_points <= 0 only removes fixation on corpses the guide could
+				// never fight; live enemies are targeted exactly as before.
+				if (candidate->object_number != GUIDE && candidate->hit_points > 0 && abs(candidate->pos.y_pos - item->pos.y_pos) <= HALF_BLOCK_SIZE) {
 					x = candidate->pos.x_pos - item->pos.x_pos;
 					z = candidate->pos.z_pos - item->pos.z_pos;
 
@@ -155,6 +177,67 @@ void GuideControl(int16_t item_number) {
 	if (target) {
 		guide->enemy = enemy;
 		enemy = target;
+	}
+
+	// T4P_DEBUG_GUIDE - why is the escort standing still?
+	//
+	// An escort that looks frozen is never just "stopped" - it is stalled in
+	// one of several states that look identical on screen. Print the deciding
+	// values once a second. Read `state` first: 1 = STOP, 40 = STAND_TO_WALK,
+	// 41/42 = CORRECT_POSITION_FRONT/BACK. A cycle of 1 -> 40 -> 41 -> 1 with
+	// the position moving only a few dozen units is the position-correction
+	// limbo: `info.distance` to the AI waypoint is oscillating across the
+	// 0x4000 threshold, so the guide never settles and therefore never reaches
+	// the switch on the waypoint's flags that would advance item_flags[3].
+	//
+	// The value is the sample interval in frames - T4P_DEBUG_GUIDE=1 prints
+	// every frame, which is what a shuffling-position stall needs (a 30-frame
+	// sample cannot tell a two-state loop from a four-state one).
+	if (T4P_GETENV("T4P_DEBUG_GUIDE")) {
+		static int32_t dbg_guide_frame = 0;
+		int32_t dbg_guide_every = atoi(T4P_GETENV("T4P_DEBUG_GUIDE"));
+
+		if (dbg_guide_every < 1)
+			dbg_guide_every = 30;
+
+		if ((dbg_guide_frame++ % dbg_guide_every) == 0) {
+			fprintf(stderr, "GUIDE: item=%d state=%d goal=%d required=%d | lara.location=%d item_flags[3]=%d (waits while location < flags3 AND flags1==2) "
+			        "item_flags[1]=%d meshswap=%#x reached_goal=%d enemy=%s enemy_flags=%d ai_bits=%#x dist=%d "
+			        "| target=%d iDistanceToLara=%d (case-40 inscription needs target==0 AND iDistance<%d)\n",
+			        item_number, item->current_anim_state, item->goal_anim_state, item->required_anim_state,
+			        (int32_t)lara.location, (int32_t)item->item_flags[3], (int32_t)item->item_flags[1],
+			        (uint32_t)item->meshswap_meshbits, (int32_t)guide->reached_goal,
+			        guide->enemy ? (guide->enemy == lara_item ? "LARA" : "ai-object") : "NONE",
+			        guide->enemy ? (int32_t)guide->enemy->flags : -1,
+			        (uint32_t)item->ai_bits, info.distance,
+			        target ? (int32_t)target->object_number : 0, iDistance, 0x400000);
+			fprintf(stderr, "GUIDE:   guide=(%d,%d,%d)r%d lara=(%d,%d,%d)r%d  dx=%d dz=%d -> true squared dist=%d\n",
+			        item->pos.x_pos, item->pos.y_pos, item->pos.z_pos, item->room_number,
+			        lara_item->pos.x_pos, lara_item->pos.y_pos, lara_item->pos.z_pos, lara_item->room_number,
+			        lara_item->pos.x_pos - item->pos.x_pos, lara_item->pos.z_pos - item->pos.z_pos,
+			        SQUARE(lara_item->pos.x_pos - item->pos.x_pos) + SQUARE(lara_item->pos.z_pos - item->pos.z_pos));
+
+			// The waypoint itself, and how the guide is being animated towards
+			// it. `anim` is relative to the object's anim_index so it can be
+			// read straight off a tr4_mesh/anim dump; `vel` is the animation's
+			// own forward speed, which is what fights MoveCreature3DPos when
+			// the correction states cannot converge.
+			if (guide->enemy && guide->enemy != lara_item) {
+				ITEM_INFO *wp = guide->enemy;
+				fprintf(stderr, "GUIDE:   waypoint=(%d,%d,%d)r%d yrot=%d box=%d | dx=%d dy=%d dz=%d | guide yrot=%d anim=%d frame=%d/%d speed=%d vel=%d box=%d\n",
+				        wp->pos.x_pos, wp->pos.y_pos, wp->pos.z_pos, wp->room_number,
+				        (int32_t)wp->pos.y_rot, (int32_t)wp->box_number,
+				        wp->pos.x_pos - item->pos.x_pos, wp->pos.y_pos - item->pos.y_pos, wp->pos.z_pos - item->pos.z_pos,
+				        (int32_t)item->pos.y_rot,
+				        (int32_t)(item->anim_number - objects[GUIDE].anim_index),
+				        (int32_t)(item->frame_number - anims[item->anim_number].frame_base),
+				        (int32_t)(anims[item->anim_number].frame_end - anims[item->anim_number].frame_base),
+				        (int32_t)item->speed, (int32_t)anims[item->anim_number].velocity,
+				        (int32_t)item->box_number);
+			}
+
+			fflush(stderr);
+		}
 	}
 
 	switch (item->current_anim_state) {
@@ -233,9 +316,20 @@ void GuideControl(int16_t item_number) {
 						}
 						break;
 					case 4:
+						// Waypoint 4 is the "crouch and set light to it"
+						// waypoint, and it is the ONLY one whose goal and
+						// required states differ: the original crouches
+						// (goal 36) but asks for the torch-activate variant
+						// (required 43), which the CROUCH case then promotes
+						// to goal 43. Setting both to 36 - as this did - makes
+						// the guide crouch at the brazier and stand up again
+						// without ever lighting it. Confirmed against
+						// tomb4.exe at 4064CB/4064D1 (0x24 into [ESI+10h] =
+						// goal_anim_state, 0x2B into [ESI+12h] =
+						// required_anim_state).
 						if (iDistance < 0x400000) {
 							item->goal_anim_state = GUIDE_STATE_CROUCH;
-							item->required_anim_state = GUIDE_STATE_CROUCH;
+							item->required_anim_state = GUIDE_STATE_CROUCH_TORCH_ACTIVATE;
 						}
 						break;
 					case 62:

@@ -9,6 +9,7 @@
 #include "../../../specific/function_stubs.h"
 #include "../../../specific/3dmath.h"
 #include "../../lara.h"
+#include "../../trep/trep_extras.h"
 
 ITEM_INFO* TriggerClockworkBeetle(int32_t flag) {
 	ITEM_INFO* item;
@@ -73,12 +74,23 @@ ITEM_INFO* TriggerClockworkBeetle(int32_t flag) {
 	return 0;
 }
 
+// How far it has to turn: two angles of 16 bits WITHOUT sign, the difference in 32 (0x4455DA-0x445607; with
+// the decomp's 16 bits the test for more than half a turn never held - log 1057).
+static int32_t BeetleTurn(int16_t to, int16_t from) {
+	int32_t turn = (int32_t)(uint16_t)to - (int32_t)(uint16_t)from;
+
+	if (abs(turn) > 0x8000)
+		turn = (int32_t)(uint16_t)from - (int32_t)(uint16_t)to;
+
+	return turn;
+}
+
 void ControlClockworkBeetle(int16_t item_number) {
 	ITEM_INFO* item;
 	ITEM_INFO* item2;
 	FLOOR_INFO* floor;
 	PHD_VECTOR pos;
-	int32_t bounce, h, x, z, dx, dy, dz;
+	int32_t bounce, h, x, z, dx, dy, dz, turn;
 	int16_t frame, base, room_number, rotY, angle;
 
 	bounce = 0;
@@ -154,20 +166,19 @@ void ControlClockworkBeetle(int16_t item_number) {
 				z = ((item->pos.z_pos & -512) | 512) - item->pos.z_pos;
 
 				if (x > -8 && z > -8 && x < 8 && z < 8) {
-					item->pos.x_pos &= -512;
-					item->pos.z_pos &= -512;
+					// The corner it walked to (0x44559E, 0x4455A1; without the `| 512` it
+					// could jump half a block back - log 1054).
+					item->pos.x_pos = (item->pos.x_pos & -512) | 512;
+					item->pos.z_pos = (item->pos.z_pos & -512) | 512;
 					item->item_flags[2] = 2;
 				} else {
 					angle = (int16_t)phd_atan(z, x);
-					rotY = angle - item->pos.y_rot;
+					turn = BeetleTurn(angle, item->pos.y_rot);
 
-					if (abs(rotY) > 0x8000)
-						rotY = item->pos.y_rot - angle;
-
-					if (abs(rotY) < CLICK_SIZE) {
+					if (abs(turn) < CLICK_SIZE) {
 						item->pos.y_rot = angle;
 						item->item_flags[2] = 1;
-					} else if (rotY < 0)
+					} else if (turn < 0)
 						item->pos.y_rot -= CLICK_SIZE;
 					else
 						item->pos.y_rot += CLICK_SIZE;
@@ -225,15 +236,12 @@ void ControlClockworkBeetle(int16_t item_number) {
 				break;
 
 			case 2:
-				rotY = item->item_flags[1] - item->pos.y_rot;
+				turn = BeetleTurn(item->item_flags[1], item->pos.y_rot);
 
-				if (abs(rotY) > 0x8000)
-					rotY = item->pos.y_rot - item->item_flags[1];
-
-				if (abs(rotY) < CLICK_SIZE) {
+				if (abs(turn) < CLICK_SIZE) {
 					item->item_flags[2] = 3;
 					item->pos.y_rot = item->item_flags[1];
-				} else if (rotY < 0)
+				} else if (turn < 0)
 					item->pos.y_rot -= CLICK_SIZE;
 				else
 					item->pos.y_rot += CLICK_SIZE;
@@ -256,7 +264,9 @@ void ControlClockworkBeetle(int16_t item_number) {
 				break;
 		}
 	} else {
-		item->pos.z_rot = (0x2000 * phd_sin(0x2000 * (GlobalCounter & 7))) >> W2V_SHIFT;
+		// T4Larson's TREP games (0x44548F ff., log 1300): it stands still, and used up it bursts at once.
+		const bool plain = trep_extras.beetle_plain;
+		item->pos.z_rot = plain ? 0 : (0x2000 * phd_sin(0x2000 * (GlobalCounter & 7))) >> W2V_SHIFT;
 
 		if (item->item_flags[3])
 			item->item_flags[3]--;
@@ -267,19 +277,20 @@ void ControlClockworkBeetle(int16_t item_number) {
 			else
 				rotY = item->item_flags[3];
 
-			item->pos.y_rot += rotY << 5;
+			if (!plain)
+				item->pos.y_rot += rotY << 5;
 			rotY >>= 1;
 
-			if (bounce && item->item_flags[3] > 30 && rotY)
+			if (!plain && bounce && item->item_flags[3] > 30 && rotY)
 				item->fallspeed = -((rotY >> 1) + GetRandomControl() % rotY);
 		} else {
 			item->pos.z_rot <<= 1;
 			rotY = (150 - item->item_flags[3]) >> 1;
 			item->pos.y_rot += rotY << 7;
 
-			if (bounce && rotY)
+			if (!plain && bounce && rotY)
 				item->fallspeed = -((rotY >> 1) + GetRandomControl() % rotY);
-			else if (item->item_flags[3] < 30) {
+			else if (plain || item->item_flags[3] < 30) {
 				SoundEffect(SFX_BEETLE_CLK_EXP, &item->pos, 0);
 				ExplodeItemNode(item, 0, 0, 128);
 				KillItem(item_number);

@@ -18,6 +18,8 @@
 #include "../../../specific/3dmath.h"
 #include "../../people.h"
 #include "../../effects.h"
+#include "../../trng/trng_flep_patches.h"
+#include "../../trng/trng.h"   // NGLog
 #include "../../lara.h"
 #include "../../../tomb4/mod_config.h"
 
@@ -47,6 +49,28 @@ void ScalesCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll) {
 	int16_t roty;
 
 	item = &items[item_number];
+
+	// T4P_DEBUG_SCALES - "she poured at the scales and nothing happened": one
+	// line per pour frame naming the scales item, its OCB against the litres
+	// Lara is pouring (item_flags[3]), its anim state (the fill only lands in
+	// state 1) and the two position tests. Sibling of T4P_DEBUG_ELEMENT.
+	if (T4P_GETENV("T4P_DEBUG_SCALES") && (l->anim_number == LARA_ANIM_POURWATERSKIN || l->anim_number == LARA_ANIM_FILLSCALE)) {
+		int32_t bc = TestBoundsCollide(item, l, 100);
+		int16_t save_rot = item->pos.y_rot;
+		item->pos.y_rot = (l->pos.y_rot + 0x2000) & 0xC000;
+		int16_t sb[12] = { -(BLOCK_SIZE + CLICK_SIZE + HALF_CLICK_SIZE), -(HALF_BLOCK_SIZE + HALF_CLICK_SIZE), 0, 0, -HALF_BLOCK_SIZE, 0,
+			-DEGREES_TO_ROTATION(10), DEGREES_TO_ROTATION(10), -DEGREES_TO_ROTATION(30), DEGREES_TO_ROTATION(30), -DEGREES_TO_ROTATION(10), DEGREES_TO_ROTATION(10) };
+		int32_t lp = TestLaraPosition(sb, item, l);
+		item->pos.y_rot = save_rot;
+		fprintf(stderr, "SCALES: gc=%u item=%d ocb=%d litres=%d state=%d/%d anim=%d status=%d active=%d bounds=%d inpos=%d lara anim=%d frame=%d (fillbase+%d) itempos=(%d,%d,%d,r%d) larapos=(%d,%d,%d,r%d) yrot=%d\n",
+		        (uint32_t)GlobalCounter, (int32_t)item_number, (int32_t)item->trigger_flags, (int32_t)l->item_flags[3],
+		        (int32_t)item->current_anim_state, (int32_t)item->goal_anim_state, (int32_t)(item->anim_number - objects[item->object_number].anim_index),
+		        (int32_t)item->status, (int32_t)item->active, bc, lp,
+		        (int32_t)l->anim_number, (int32_t)l->frame_number, (int32_t)(l->frame_number - anims[LARA_ANIM_FILLSCALE].frame_base),
+		        item->pos.x_pos, item->pos.y_pos, item->pos.z_pos, (int32_t)item->room_number,
+		        l->pos.x_pos, l->pos.y_pos, l->pos.z_pos, (int32_t)l->room_number, (int32_t)l->pos.y_rot);
+		fflush(stderr);
+	}
 
 	if (TestBoundsCollide(item, l, 100)) {
 		if ((l->anim_number == LARA_ANIM_POURWATERSKIN || l->anim_number == LARA_ANIM_FILLSCALE) && item->current_anim_state == 1) {
@@ -115,6 +139,24 @@ void ScalesCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll) {
 	}
 }
 
+static const int16_t NO_ROOM_AT_PLACE = 255;
+
+// The room that has the point between its floor and ceiling (log 1301).
+static int16_t RoomAtPlace(int32_t x, int32_t y, int32_t z) {
+	for (int16_t i = 0; i < number_rooms && i < NO_ROOM_AT_PLACE; i++) {
+		const ROOM_INFO* r = &room[i];
+		if (IsRoomFlippedOut(i) || y < r->maxceiling || y > r->minfloor || z < r->z + BLOCK_SIZE || z >= r->z + ((r->x_size - 1) << 10) ||
+		        x < r->x + BLOCK_SIZE || x >= r->x + ((r->y_size - 1) << 10))
+			continue;
+		int16_t room_number = i;
+		FLOOR_INFO* floor = GetFloor(x, y, z, &room_number);
+		const int32_t h = GetHeight(floor, x, y, z);
+		if (h != NO_HEIGHT && y <= h && y >= GetCeiling(floor, x, y, z))
+			return room_number;
+	}
+	return NO_ROOM_AT_PLACE;
+}
+
 int32_t ReTriggerAhmet(int16_t item_number) {
 	ITEM_INFO* item;
 
@@ -125,13 +167,30 @@ int32_t ReTriggerAhmet(int16_t item_number) {
 		FlashFadeG = 64;
 		FlashFadeB = 0;
 		FlashFader = 32;
+		const int32_t fell_x = item->pos.x_pos, fell_y = item->pos.y_pos, fell_z = item->pos.z_pos;
 		item->pos.x_pos = ((item->item_flags[0] & 0xFFFF) << 10) | HALF_BLOCK_SIZE;
-		item->pos.y_pos = (item->item_flags[1] & 0xFFFF) << 8;
+		// CORRECTED (log 1301): the exe reads the height without its sign (0x4019FB), so that an Ahmet whose place lies
+		// above 0 came back 16 million units below it, in whatever room was looked up last.
+		item->pos.y_pos = item->item_flags[1] * 256;
 		item->pos.z_pos = ((item->item_flags[2] & 0xFFFF) << 10) | HALF_BLOCK_SIZE;
-		IsRoomOutside(item->pos.x_pos, item->pos.y_pos, item->pos.z_pos);
+		// CORRECTED (log 1301): the exe takes the first room whose box holds the place, a wall of it too, or the room looked
+		// up last when none does. Where its answer is no use, the room is searched for; without one (a place only
+		// AkyVMix01's flipeffect 535 can name) he stays where he fell.
+		int16_t room_number = NO_ROOM_AT_PLACE;
+		IsRoomOutsideNo = NO_ROOM_AT_PLACE;
+		if (item->pos.x_pos < 27 * 4096 && item->pos.z_pos < 27 * 4096 && IsRoomOutside(item->pos.x_pos, item->pos.y_pos, item->pos.z_pos) != -2)
+			room_number = IsRoomOutsideNo;
+		else
+			room_number = RoomAtPlace(item->pos.x_pos, item->pos.y_pos, item->pos.z_pos);
 
-		if (item->room_number != IsRoomOutsideNo)
-			ItemNewRoom(item_number, IsRoomOutsideNo);
+		if (room_number == NO_ROOM_AT_PLACE) {
+			NGLog(NG_LOG_TYPE_ERROR, "Ahmet %d: no room at his next place (%d, %d, %d) - he stays where he is", (int32_t)item_number,
+			      item->pos.x_pos, item->pos.y_pos, item->pos.z_pos);
+			item->pos.x_pos = fell_x;
+			item->pos.y_pos = fell_y;
+			item->pos.z_pos = fell_z;
+		} else if (item->room_number != room_number)
+			ItemNewRoom(item_number, room_number);
 
 		item->anim_number = objects[AHMET].anim_index;
 		item->frame_number = anims[item->anim_number].frame_base;
@@ -167,12 +226,20 @@ void ScalesControl(int16_t item_number) {
 				RemoveActiveItem(item_number);
 				item->status = ITEM_INACTIVE;
 				item->item_flags[1] = 0;
+			// A DELIBERATE DEVIATION, ruled (log 1135): the exe reads the word at
+			// lara.GeneralPtr here (0x4018EC; written at 0x401118), which nearly every hand
+			// action overwrites, so its tipped scales can stay tipped for good. Ours keeps the
+			// number where nothing else writes it. See docs/deliberate-deviations.md.
 			} else if (ReTriggerAhmet(lara.spaz_effect_count)) {
 				for (numTriggers = GetSwitchTrigger(item, itemNos, 0); numTriggers > 0; numTriggers--) {
 					item2 = &items[itemNos[numTriggers - 1]];
 
-					if (item2->object_number != FLAME_EMITTER2)
+					// One object only, the last that is no flame (0x401937..0x401964; the
+					// decomp cleared them all - log 1057).
+					if (item2->object_number != FLAME_EMITTER2) {
 						item2->flags = 0x400;
+						break;
+					}
 				}
 
 				item->goal_anim_state = 1;
@@ -201,9 +268,13 @@ void ExplodeAhmet(ITEM_INFO* item) {
 	SPHERE* sphere;
 	int32_t spheres;
 
+	// 0x401740..0x40177A: every second sphere, the even ones and the odd ones by turns
+	// (the decomp lit all of them and read one past the last - log 1054).
 	if (!(wibble & 7)) {
-		for (spheres = GetSpheres(item, Slist, 1); spheres > 0; spheres--) {
-			sphere = &Slist[spheres];
+		spheres = GetSpheres(item, Slist, 1);
+
+		for (int32_t i = (wibble >> 3) & 1; spheres > 0; spheres -= 2, i += 2) {
+			sphere = &Slist[i];
 			TriggerFireFlame(sphere->x, sphere->y, sphere->z, -1, 1);
 		}
 	}
@@ -254,8 +325,13 @@ void AhmetControl(int16_t item_number) {
 	MOD_LEVEL_OBJECT_CUSTOMIZATION* mod_object_customization = get_game_mod_level_object_customization_for_slot(gfCurrentLevel, AHMET);
 
 	if (item->hit_points <= 0) {
+		// A game's own FLEP patch can retire the stock eternal-burning-corpse
+		// pair (ABC does both - byte-detected from its patches.bin), on top of
+		// the port's per-game mod switches.
+		NG_FLEP_EXE_PATCHES *flep = NGFlepExePatches();
+
 		if (item->current_anim_state == 7) {
-			if (!mod_creature_info->remove_ahmet_death_loop) {
+			if (!mod_creature_info->remove_ahmet_death_loop && !flep->ahmet_no_death_freeze) {
 				if (item->frame_number == anims[item->anim_number].frame_end) {
 					item->frame_number = anims[item->anim_number].frame_end - 1;
 					return;
@@ -268,7 +344,7 @@ void AhmetControl(int16_t item_number) {
 			lara.spaz_effect_count = item_number;
 		}
 
-		if (!mod_creature_info->remove_ahmet_death_flames) {
+		if (!mod_creature_info->remove_ahmet_death_flames && !flep->ahmet_no_death_flames) {
 			ExplodeAhmet(item);
 		}
 	} else {
@@ -297,6 +373,11 @@ void AhmetControl(int16_t item_number) {
 			AlertAllGuards(item_number);
 
 		ahmet->enemy = enemy;
+
+		// 0x401231..0x401240: his head follows what he sees (log 1054).
+		if (info.ahead)
+			head = info.angle;
+
 		frame = item->frame_number;
 		base = anims[item->anim_number].frame_base;
 
@@ -318,7 +399,8 @@ void AhmetControl(int16_t item_number) {
 						item->goal_anim_state = 3;
 				} else if (info.bite && info.distance < 0x718E4)
 					item->goal_anim_state = 4;
-				else if (info.angle >= 0x2000 || info.angle <= -2000 || info.distance >= 0x190000) {
+				// -0x2000, not -2000: exe 0x4012D4 `cmp ax,2000h / jge`, 0x4012DA `cmp ax,0E000h / jle`.
+				else if (info.angle >= 0x2000 || info.angle <= -0x2000 || info.distance >= 0x190000) {
 					if (item->required_anim_state)
 						item->goal_anim_state = item->required_anim_state;
 					else if (info.ahead && info.distance < 0x640000)
@@ -428,7 +510,7 @@ void AhmetControl(int16_t item_number) {
 	room_number = item->room_number;
 	floor = GetFloor(item->pos.x_pos, item->pos.y_pos, item->pos.z_pos, &room_number);
 	GetHeight(floor, item->pos.x_pos, item->pos.y_pos, item->pos.z_pos);
-	if (!mod_creature_info->disable_ahmet_heavy_trigger)
+	if (!mod_creature_info->disable_ahmet_heavy_trigger && !NGFlepExePatches()->ahmet_no_heavy_trigger)   // FLEP, 0x4016D3 (log 742)
 		TestTriggers(trigger_index, true, 0);
 	CreatureAnimation(item_number, angle, 0);
 }

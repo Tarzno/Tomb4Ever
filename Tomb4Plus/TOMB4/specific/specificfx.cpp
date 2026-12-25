@@ -1,5 +1,16 @@
+// Portions of this file (the centre of FLEP's circle shadow) are transcribed from FLEP's C patches - the source a game's patches.dll
+// carries, published as Plugin_FlexiblePatcher/source/plugin_patcher/patches.cpp
+// in https://github.com/FlexiblePatcher/FlexiblePatcher under the GNU General
+// Public License version 3 (Plugin_FlexiblePatcher/source/LICENSE.txt).
+// Adapted for Tomb4Plus in 2026 (logs 991 / 992).
+
 #include "../tomb4/pch.h"
+#include <chrono>
+#include "../game/trng/trng_flep_patches.h"
+#include "../game/trng/trng_script_parser.h"
+#include "../game/trng/trng_darts.h"
 #include "specificfx.h"
+#include "trng_background.h"
 #include "3dmath.h"
 #include "../game/delstuff.h"
 #include "../game/control.h"
@@ -29,12 +40,14 @@
 
 #include "bgfx.h"
 #include "../tomb4/tomb4plus/t4plus_objects.h"
+#include "../game/trep/trep_extras.h"
 
 #define CIRCUMFERENCE_POINTS 32 // Number of points in the circumference
 #define LINE_POINTS	4	//number of points in each grid line
 #define POINT_HEIGHT_CORRECTION	196	//if the difference between the floor below Lara and the floor height below the point is greater than this value, point height is corrected to lara's floor level.
 #define NUM_TRIS	14	//number of triangles needed to create the shadow (this depends on what shape you're doing)
 #define GRID_POINTS	(LINE_POINTS * LINE_POINTS)	//number of points in the whole grid
+#define SHADOW_SPRITE_THIRD 0.333333343F	// the exe's 1 / 3 (a float at 0x4BAB7C): FLEP's and TREP's sprite shadow step through the sprite by it (log 1090)
 
 static int32_t ShadowTable[NUM_TRIS * 3] = { //num of triangles * 3 points
 	4, 1, 5,
@@ -140,6 +153,82 @@ static int32_t FadeStep;
 static int32_t FadeCnt;
 static int32_t FadeEnd;
 
+// What S_PrintShadow draws. The player's option names a style or, by default
+// since log 739, SHADOW_MODE_GAME = whatever the game's own engine does: the
+// TRLE exe's octagon; FLEP's "Smooth shadows" (S_PrintShadow replaced by the
+// sprite shadow - the same routine as SHADOW_MODE_PSX_SPRITE, at the patch's
+// default parameters); or FLEP's "tomb4 circle shadow" with the patch's own
+// divisor and colours. The smooth patch replaces the routine from its first
+// instruction, so it wins where a game has both (ABC).
+static shadow_mode_enum EffectiveShadowMode() {
+	if (tomb4.shadow_mode != SHADOW_MODE_GAME)
+		return tomb4.shadow_mode;
+
+	const NG_FLEP_EXE_PATCHES* flep = NGFlepExePatches();
+
+	if (flep->shadow_smooth)
+		return SHADOW_MODE_PSX_SPRITE;
+
+	return flep->shadow_circle ? SHADOW_MODE_CIRCLE : SHADOW_MODE_ORIGINAL;
+}
+
+// Where a shadow is centred (pos x / z), and the floor height it starts from
+// (the return value). The original's routines centre Lara's on her TORSO,
+// joint 7, in every state, on the floor under it: the exe's octagon (`push 7`
+// at 0x485565 - in every installed exe, the hand-patched ones too), FLEP's
+// sprite shadow (stub+0xE8), FLEP's circle (LMX_TORSO in the source its
+// patches.dll carries) and TREP's copy (log 964). Upstream moved it to the
+// hips, with the item's own position while crawling ("fix shadow positions",
+// 2023-02-28); that stays for the player's own styles - circle, faded circle,
+// PSX - which are upstream's. `original` false selects it.
+static int32_t ShadowCentre(ITEM_INFO* item, bool original, int32_t joint, PHD_VECTOR* pos) {
+	const int16_t s = item->current_anim_state;
+	int32_t y;
+
+	if (item == lara_item && (original || (s != AS_ALL4S && s != AS_ALL4TURNL && s != AS_ALL4TURNR && s != AS_CRAWL && s != AS_CRAWLBACK))) {
+		int16_t room_number;
+
+		pos->x = 0;
+		pos->y = 0;
+		pos->z = 0;
+		GetLaraJointPos(pos, original ? joint : LMX_HIPS);
+		room_number = lara_item->room_number;
+		y = GetHeight(GetFloor(pos->x, pos->y, pos->z, &room_number), pos->x, pos->y, pos->z);
+
+		if (y == NO_HEIGHT)
+			y = item->floor;
+
+		// T4P_DEBUG_LARA_LAMPS=1 also prints where Lara's shadow lies - her own and her double's (log 1243).
+		if (T4P_GETENV("T4P_DEBUG_LARA_LAMPS"))
+			fprintf(stderr, "LARA_SHADOW: gc=%u Lara at %d,%d room %d, shadow %+d,%+d from her, floor %d\n", (uint32_t)GlobalCounter, item->pos.x_pos,
+			        item->pos.z_pos, (int32_t)item->room_number, pos->x - item->pos.x_pos, pos->z - item->pos.z_pos, y);
+	} else {
+		pos->x = item->pos.x_pos;
+		y = item->floor;
+		pos->z = item->pos.z_pos;
+	}
+
+	return y;
+}
+
+// A signed division by a constant as MSVC compiles it, which is how the exe
+// sizes a shadow: the high half of n * magic, `sar` by shift, plus one when
+// negative. FLEP's smooth shadow keeps the stock `sar edx, 6` with its own
+// magic (0x76666667, about / 138.4), TREP's copy 0x66666667 (/ 160).
+static int32_t ExeMagicDivide(int32_t n, uint32_t magic, int32_t shift) {
+	const int32_t q = (int32_t)(((int64_t)n * (int64_t)(int32_t)magic) >> 32) >> shift;
+	return q + (int32_t)((uint32_t)q >> 31);
+}
+
+// A shadow grid's point on the floor (its x with row M00, its z with M20) as the exe's octagon, FLEP's two routines and TREP's copy
+// compute it: through the INTEGER matrix - which ours keeps beside the float one with the exe's own arithmetic - the fixed sum >> 14,
+// floored. A float sum floored as well missed by one unit wherever it lay within a rounding of a whole unit (30 000 - 60 000 out a single
+// float holds 1/256), and ours's float turns take another sine table (log 1085); the floor heights asked for are then the exe's (log
+// 1090). The grid's places in VIEW space stay on the float matrix: ours's camera is the float one, and the floor is drawn with it.
+static int32_t ShadowFloorPoint(int32_t x, int32_t z, int32_t row) {
+	return (int32_t)(((int64_t)x * phd_mxptr[row] + (int64_t)z * phd_mxptr[row + 2] + phd_mxptr[row + 3]) >> W2V_SHIFT);
+}
+
 static void S_PrintCircleShadow(int16_t size, int16_t* box, ITEM_INFO* item) {
 	GFXTLVERTEX* v;
 	TEXTURESTRUCT Tex = {};
@@ -154,8 +243,15 @@ static void S_PrintCircleShadow(int16_t size, int16_t* box, ITEM_INFO* item) {
 
 	v = MyVertexBuffer;
 
-	xSize = size * (box[1] - box[0]) / 192;	//x size of grid
-	zSize = size * (box[5] - box[4]) / 192;	//z size of grid
+	// The player's own "circle" / "faded circle" styles keep upstream's
+	// constants; the game's own circle (SHADOW_MODE_GAME with FLEP's "tomb4
+	// circle shadow") takes the patch's divisor and its two colours.
+	const NG_FLEP_EXE_PATCHES* flep = NGFlepExePatches();
+	const bool game_circle = tomb4.shadow_mode == SHADOW_MODE_GAME && flep->shadow_circle;
+	const int32_t divisor = game_circle ? flep->shadow_circle_divisor : 192;
+
+	xSize = size * (box[1] - box[0]) / divisor;	//x size of grid
+	zSize = size * (box[5] - box[4]) / divisor;	//z size of grid
 	xDist = xSize / LINE_POINTS;			//distance between each point of the grid on X
 	zDist = zSize / LINE_POINTS;			//distance between each point of the grid on Z
 	x = xDist + (xDist >> 1);
@@ -169,37 +265,23 @@ static void S_PrintCircleShadow(int16_t size, int16_t* box, ITEM_INFO* item) {
 	}
 
 	phd_PushUnitMatrix();
-	s = item->current_anim_state;
-
-	if (item == lara_item && s != AS_ALL4S && s != AS_ALL4TURNL && s != AS_ALL4TURNR && s != AS_CRAWL && s != AS_CRAWLBACK) { //position the grid
-		pos.x = 0;
-		pos.y = 0;
-		pos.z = 0;
-		GetLaraJointPos(&pos, LM_HIPS);
-		s = lara_item->room_number;
-		y = GetHeight(GetFloor(pos.x, pos.y, pos.z, &s), pos.x, pos.y, pos.z);
-
-		if (y == NO_HEIGHT)
-			y = item->floor;
-	} else {
-		pos.x = item->pos.x_pos;
-		y = item->floor;
-		pos.z = item->pos.z_pos;
-	}
-
+	y = ShadowCentre(item, game_circle, LMX_TORSO, &pos);	//position the grid (the game's own circle: FLEP's source)
 	y -= 16;
 	phd_TranslateRel(pos.x, y, pos.z);
 	phd_RotY(item->pos.y_rot);	//rot the grid to correct Y
 
+	// FLEP's source keeps the circle's points on the floor and in view as the fixed sums >> 14 (patches.dll's S_PrintCircleShadow):
+	// floored - ours truncated, one unit off for a negative sum; on the floor through the integer matrix as there (log 1090). The
+	// circle's own points are whole numbers, which a float holds exactly.
 	for (int32_t i = 0; i < CIRCUMFERENCE_POINTS; i++) {
-		fx = cp[i].x;
-		fz = cp[i].z;
-		cp[i].x = fx * mMXPtr[M00] + fz * mMXPtr[M02] + mMXPtr[M03];
-		cp[i].z = fx * mMXPtr[M20] + fz * mMXPtr[M22] + mMXPtr[M23];
+		x = (int32_t)cp[i].x;
+		z = (int32_t)cp[i].z;
+		cp[i].x = (float)ShadowFloorPoint(x, z, M00);
+		cp[i].z = (float)ShadowFloorPoint(x, z, M20);
 	}
 
-	ccp.x = mMXPtr[M03];
-	ccp.z = mMXPtr[M23];
+	ccp.x = (float)(phd_mxptr[M03] >> W2V_SHIFT);
+	ccp.z = (float)(phd_mxptr[M23] >> W2V_SHIFT);
 	phd_PopMatrix();
 
 	for (int32_t i = 0; i < CIRCUMFERENCE_POINTS; i++) {
@@ -236,18 +318,26 @@ static void S_PrintCircleShadow(int16_t size, int16_t* box, ITEM_INFO* item) {
 	phd_PopMatrix();
 
 	for (int32_t i = 0; i < CIRCUMFERENCE_POINTS; i++) { // Draw the pizza
-		x1 = (int32_t)cv[i].x;
-		y1 = (int32_t)cv[i].y;
-		z1 = (int32_t)cv[i].z;
-		x2 = (int32_t)cv[(i + 1) % CIRCUMFERENCE_POINTS].x;
-		y2 = (int32_t)cv[(i + 1) % CIRCUMFERENCE_POINTS].y;
-		z2 = (int32_t)cv[(i + 1) % CIRCUMFERENCE_POINTS].z;
-		x3 = (int32_t)ccv.x;
-		y3 = (int32_t)ccv.y;
-		z3 = (int32_t)ccv.z;
+		x1 = (int32_t)floorf(cv[i].x);
+		y1 = (int32_t)floorf(cv[i].y);
+		z1 = (int32_t)floorf(cv[i].z);
+		x2 = (int32_t)floorf(cv[(i + 1) % CIRCUMFERENCE_POINTS].x);
+		y2 = (int32_t)floorf(cv[(i + 1) % CIRCUMFERENCE_POINTS].y);
+		z2 = (int32_t)floorf(cv[(i + 1) % CIRCUMFERENCE_POINTS].z);
+		x3 = (int32_t)floorf(ccv.x);
+		y3 = (int32_t)floorf(ccv.y);
+		z3 = (int32_t)floorf(ccv.z);
 		setXYZ3(v, x1, y1, z1, x2, y2, z2, x3, y3, z3, clipflags);
 
-		if (tomb4.shadow_mode == SHADOW_MODE_PSX_CIRCLE) { //psx like?
+		if (game_circle) {
+			// patches.dll's S_PrintCircleShadow: rim = outer, centre = inner;
+			// a dying item fades by after_death << 25, floored at 0.
+			const uint32_t fade = item->after_death ? (uint32_t)item->after_death << 25 : 0;
+
+			v[0].color = flep->shadow_circle_outer > fade ? flep->shadow_circle_outer - fade : 0;
+			v[1].color = v[0].color;
+			v[2].color = flep->shadow_circle_inner > fade ? flep->shadow_circle_inner - fade : 0;
+		} else if (tomb4.shadow_mode == SHADOW_MODE_PSX_CIRCLE) { //psx like?
 			v[0].color = 0x00000000;
 			v[1].color = 0x00000000;
 			v[2].color = 0xFF000000;
@@ -257,7 +347,7 @@ static void S_PrintCircleShadow(int16_t size, int16_t* box, ITEM_INFO* item) {
 			v[2].color = 0x4F000000;
 		}
 
-		if (item->after_death) {
+		if (item->after_death && !game_circle) {
 			if (tomb4.shadow_mode == SHADOW_MODE_PSX_CIRCLE)
 				v[2].color = 0xFF000000 - (item->after_death << 24);
 			else {
@@ -300,13 +390,34 @@ static void S_PrintSpriteShadow(int16_t size, int16_t* box, ITEM_INFO* item) {
 	int32_t p, x, y, z, x1, y1, z1, x2, y2, z2, x3, y3, z3, x4, y4, z4, xSize, zSize, xDist, zDist;
 	int16_t s;
 
-	v = MyVertexBuffer;
-	sprite = &spriteinfo[objects[T4PlusGetDefaultSpritesSlotID()].mesh_index + 14];
-	uStep = (sprite->x2 - sprite->x1) / (LINE_POINTS - 1);
-	vStep = (sprite->y2 - sprite->y1) / (LINE_POINTS - 1);
+	// The game's own "Smooth shadows" (FLEP's routine or TREP's copy), when the
+	// shadow option is "as the game": every operand as its image has it - the
+	// sprite, the size, the centre, the elevation, the darkness rule, the draw
+	// type (logs 815, 964). The player's explicit "PSX sprite" choice keeps
+	// this routine's own look.
+	const NG_FLEP_EXE_PATCHES* flep = NGFlepExePatches();
+	const bool game_rule = tomb4.shadow_mode == SHADOW_MODE_GAME && flep->shadow_smooth_read;
+	const int32_t sprite_id = game_rule ? flep->shadow_smooth_sprite : 14;
+	const int32_t elevation = game_rule ? flep->shadow_smooth_elevation : -16;
+	const int32_t sprite_index = objects[T4PlusGetDefaultSpritesSlotID()].mesh_index + sprite_id;
+	uint32_t quad_color = 0xFF2D2D2D;
 
-	xSize = size * (box[1] - box[0]) / 128;
-	zSize = size * (box[5] - box[4]) / 128;
+	if (sprite_index < 0 || sprite_index >= spriteinfo_count)
+		return;
+
+	v = MyVertexBuffer;
+	sprite = &spriteinfo[sprite_index];
+	uStep = (sprite->x2 - sprite->x1) * SHADOW_SPRITE_THIRD;	// (log 1090: the exe's product - a division by 3 rounds otherwise)
+	vStep = (sprite->y2 - sprite->y1) * SHADOW_SPRITE_THIRD;
+
+	if (game_rule) {
+		xSize = ExeMagicDivide(size * (box[1] - box[0]), flep->shadow_smooth_size_magic, flep->shadow_smooth_size_shift);
+		zSize = ExeMagicDivide(size * (box[5] - box[4]), flep->shadow_smooth_size_magic, flep->shadow_smooth_size_shift);
+	} else {
+		xSize = size * (box[1] - box[0]) / 128;
+		zSize = size * (box[5] - box[4]) / 128;
+	}
+
 	xDist = xSize / LINE_POINTS;
 	zDist = zSize / LINE_POINTS;
 	x = -xDist - (xDist >> 1);
@@ -326,34 +437,59 @@ static void S_PrintSpriteShadow(int16_t size, int16_t* box, ITEM_INFO* item) {
 	}
 
 	phd_PushUnitMatrix();
-	s = item->current_anim_state;
+	pos.y = ShadowCentre(item, game_rule, game_rule ? flep->shadow_smooth_joint : LMX_HIPS, &pos);
 
-	if (item == lara_item && s != AS_ALL4S && s != AS_ALL4TURNL && s != AS_ALL4TURNR && s != AS_CRAWL && s != AS_CRAWLBACK) {
-		pos.x = 0;
-		pos.y = 0;
-		pos.z = 0;
-		GetLaraJointPos(&pos, LM_HIPS);
-		s = lara_item->room_number;
-		pos.y = GetHeight(GetFloor(pos.x, pos.y, pos.z, &s), pos.x, pos.y, pos.z);
+	if (game_rule) {
+		// The routine's tail: darkness less an eighth of the item's height over
+		// the floor under it, kept within 0..darkness, is the colour dword's
+		// ALPHA. FLEP's routine puts it in the three channels as well, and a
+		// dying item's channels are darkness - after_death; TREP's corners stay
+		// black (the dword's RGB) and a dying item's alpha is 0x80 -
+		// after_death. (Both originals keep the low byte of that difference,
+		// which wraps to a dark shadow again once after_death passes it -
+		// Louvre's darkness 100; floored at 0 here.) FLEP's draw type 5 reads
+		// only the channels, TREP's type 3 only the alpha.
+		const int32_t darkness = flep->shadow_smooth_darkness;
+		int32_t value = darkness - ((pos.y - item->pos.y_pos) >> 3);
 
-		if (pos.y == NO_HEIGHT)
-			pos.y = item->floor;
-	} else {
-		pos.x = item->pos.x_pos;
-		pos.y = item->floor;
-		pos.z = item->pos.z_pos;
+		if (value < 0)
+			value = 0;
+
+		if (value > darkness)
+			value = darkness;
+
+		quad_color = ((uint32_t)value << 24) | flep->shadow_smooth_rgb;
+
+		if (flep->shadow_smooth_value_in_rgb) {
+			int32_t c = item->after_death ? flep->shadow_smooth_dying_base - item->after_death : value;
+
+			if (c < 0)
+				c = 0;
+
+			quad_color |= (uint32_t)c * 0x010101;
+		} else if (item->after_death) {
+			int32_t a = flep->shadow_smooth_dying_base - item->after_death;
+
+			if (a < 0)
+				a = 0;
+
+			quad_color = (quad_color & 0xFFFFFF) | ((uint32_t)a << 24);
+		}
 	}
 
-	pos.y -= 16;
+	pos.y += elevation;
 	phd_TranslateRel(pos.x, pos.y, pos.z);
 	phd_RotY(item->pos.y_rot);
 	hXZ = hxz;
 
+	// FLEP's routine and TREP's copy keep the grid's points on the floor and in view as the fixed sums >> 14 (FLEP 0x8144BC / 0x8144BF,
+	// 0x8145D3 / 0x814610 / 0x814613 `sar reg,0xe`), like the stock octagon: floored - ours truncated, one unit off for a negative sum
+	// (log 1090).
 	for (int32_t i = 0; i < GRID_POINTS; i++, hXZ += 2) {
 		x = hXZ[0];
 		z = hXZ[1];
-		hXZ[0] = int32_t(x * mMXPtr[M00] + z * mMXPtr[M02] + mMXPtr[M03]);
-		hXZ[1] = int32_t(x * mMXPtr[M20] + z * mMXPtr[M22] + mMXPtr[M23]);
+		hXZ[0] = ShadowFloorPoint(x, z, M00);
+		hXZ[1] = ShadowFloorPoint(x, z, M20);
 	}
 
 	phd_PopMatrix();
@@ -379,14 +515,17 @@ static void S_PrintSpriteShadow(int16_t size, int16_t* box, ITEM_INFO* item) {
 		x = sXYZ[0];
 		y = *hY - item->floor;
 		z = sXYZ[2];
-		sXYZ[0] = int32_t(mMXPtr[M00] * x + mMXPtr[M01] * y + mMXPtr[M02] * z + mMXPtr[M03]);
-		sXYZ[1] = int32_t(mMXPtr[M10] * x + mMXPtr[M11] * y + mMXPtr[M12] * z + mMXPtr[M13]);
-		sXYZ[2] = int32_t(mMXPtr[M20] * x + mMXPtr[M21] * y + mMXPtr[M22] * z + mMXPtr[M23]);
+		sXYZ[0] = (int32_t)floorf(mMXPtr[M00] * x + mMXPtr[M01] * y + mMXPtr[M02] * z + mMXPtr[M03]);
+		sXYZ[1] = (int32_t)floorf(mMXPtr[M10] * x + mMXPtr[M11] * y + mMXPtr[M12] * z + mMXPtr[M13]);
+		sXYZ[2] = (int32_t)floorf(mMXPtr[M20] * x + mMXPtr[M21] * y + mMXPtr[M22] * z + mMXPtr[M23]);
 	}
 
 	phd_PopMatrix();
 
-	tex.drawtype = 5;
+	// Type 5 is FLEP's SRCALPHASAT / INVSRCCOLOR (destination x (1 - colour));
+	// TREP's copy draws type 3, alpha blended. Both routines pass 0 (one-sided)
+	// to AddQuadSorted.
+	tex.drawtype = game_rule ? (uint16_t)flep->shadow_smooth_drawtype : 5;
 	tex.tpage = sprite->tpage;
 	tex.flag = 0;
 
@@ -412,8 +551,11 @@ static void S_PrintSpriteShadow(int16_t size, int16_t* box, ITEM_INFO* item) {
 
 			setXYZ4(v, x1, y1, z1, x2, y2, z2, x4, y4, z4, x3, y3, z3, clipflags);
 
+			// FLEP's routine writes a white specular; the exe never adds it
+			// there - it draws FLEP's blend types in its additive case, which
+			// turns SPECULARENABLE off (0x47F336). TREP's is 0xFF000000.
 			for (int32_t k = 0; k < 4; k++) {
-				v[k].color = 0xFF2D2D2D;
+				v[k].color = quad_color;
 				v[k].specular = 0xFF000000;
 			}
 
@@ -429,7 +571,7 @@ static void S_PrintSpriteShadow(int16_t size, int16_t* box, ITEM_INFO* item) {
 			tex.u4 = tex.u1;
 			tex.v4 = tex.v1 + vStep;
 
-			AddQuadSorted(v, 0, 1, 2, 3, &tex, 1);
+			AddQuadSorted(v, 0, 1, 2, 3, &tex, game_rule ? flep->shadow_smooth_double_sided : 1);
 		}
 	}
 }
@@ -448,8 +590,10 @@ void S_PrintShadow(int16_t size, int16_t* box, ITEM_INFO* item) {
 	int32_t x, y, z, x1, y1, z1, x2, y2, z2, x3, y3, z3, xSize, zSize, xDist, zDist;
 	int16_t s;
 
-	if (tomb4.shadow_mode != SHADOW_MODE_ORIGINAL) {
-		if (tomb4.shadow_mode == SHADOW_MODE_PSX_SPRITE)
+	const shadow_mode_enum shadow_mode = EffectiveShadowMode();
+
+	if (shadow_mode != SHADOW_MODE_ORIGINAL) {
+		if (shadow_mode == SHADOW_MODE_PSX_SPRITE)
 			S_PrintSpriteShadow(size, box, item);
 		else
 			S_PrintCircleShadow(size, box, item);
@@ -480,34 +624,20 @@ void S_PrintShadow(int16_t size, int16_t* box, ITEM_INFO* item) {
 	}
 
 	phd_PushUnitMatrix();
-	s = item->current_anim_state;
-
-	if (item == lara_item && s != AS_ALL4S && s != AS_ALL4TURNL && s != AS_ALL4TURNR && s != AS_CRAWL && s != AS_CRAWLBACK) { //position the grid
-		pos.x = 0;
-		pos.y = 0;
-		pos.z = 0;
-		GetLaraJointPos(&pos, LM_HIPS);
-		s = lara_item->room_number;
-		y = GetHeight(GetFloor(pos.x, pos.y, pos.z, &s), pos.x, pos.y, pos.z);
-
-		if (y == NO_HEIGHT)
-			y = item->floor;
-	} else {
-		pos.x = item->pos.x_pos;
-		y = item->floor;
-		pos.z = item->pos.z_pos;
-	}
-
+	y = ShadowCentre(item, true, LMX_TORSO, &pos);	//position the grid: the exe's own octagon (0x485565)
 	y -= 16;
 	phd_TranslateRel(pos.x, y, pos.z);
 	phd_RotY(item->pos.y_rot);	//rot the grid to correct Y
 	hXZ = hxz;
 
+	// The exe's octagon keeps the grid's points and their view coordinates as the fixed sums >> 14 (0x485634 / 0x485637, 0x48573E /
+	// 0x485783 / 0x485786 `sar reg,0xe`): down, not towards zero - floorf; upstream's decompilation truncated (log 1076). The points on
+	// the floor through the integer matrix, as the exe (log 1090).
 	for (int32_t i = 0; i < GRID_POINTS; i++, hXZ += 2) {
 		x = hXZ[0];
 		z = hXZ[1];
-		hXZ[0] = int32_t(x * mMXPtr[M00] + z * mMXPtr[M02] + mMXPtr[M03]);
-		hXZ[1] = int32_t(x * mMXPtr[M20] + z * mMXPtr[M22] + mMXPtr[M23]);
+		hXZ[0] = ShadowFloorPoint(x, z, M00);
+		hXZ[1] = ShadowFloorPoint(x, z, M20);
 	}
 
 	phd_PopMatrix();
@@ -533,9 +663,9 @@ void S_PrintShadow(int16_t size, int16_t* box, ITEM_INFO* item) {
 		x = sXYZ[0];
 		y = *hY - item->floor;
 		z = sXYZ[2];
-		sXYZ[0] = int32_t(mMXPtr[M00] * x + mMXPtr[M01] * y + mMXPtr[M02] * z + mMXPtr[M03]);
-		sXYZ[1] = int32_t(mMXPtr[M10] * x + mMXPtr[M11] * y + mMXPtr[M12] * z + mMXPtr[M13]);
-		sXYZ[2] = int32_t(mMXPtr[M20] * x + mMXPtr[M21] * y + mMXPtr[M22] * z + mMXPtr[M23]);
+		sXYZ[0] = (int32_t)floorf(mMXPtr[M00] * x + mMXPtr[M01] * y + mMXPtr[M02] * z + mMXPtr[M03]);
+		sXYZ[1] = (int32_t)floorf(mMXPtr[M10] * x + mMXPtr[M11] * y + mMXPtr[M12] * z + mMXPtr[M13]);
+		sXYZ[2] = (int32_t)floorf(mMXPtr[M20] * x + mMXPtr[M21] * y + mMXPtr[M22] * z + mMXPtr[M23]);
 	}
 
 	phd_PopMatrix();
@@ -606,7 +736,10 @@ void S_DrawDrawSparks(SPARKS* sptr, int32_t smallest_size, int32_t* xyptr, int32
 	if (sptr->Flags & SF_DEF) {
 		z1 = zptr[0];
 
-		if (z1 <= 0)
+		// tomb4 0x485EF6 `cmp esi,0x64; jle`: a spark nearer than 100 units to the camera is not
+		// drawn (upstream's decompilation had <= 0 - the twin test, log 1075). The same in the
+		// fire's sparks, the smoke and the blood.
+		if (z1 <= 100)
 			return;
 
 		if (z1 >= 0x5000) {
@@ -642,13 +775,17 @@ void S_DrawDrawSparks(SPARKS* sptr, int32_t smallest_size, int32_t* xyptr, int32
 			if (sptr->Flags & SF_ROTATE) {
 				sin = rcossin_tbl[sptr->RotAng << 1];
 				cos = rcossin_tbl[(sptr->RotAng << 1) + 1];
-				sx1 = (-s1h * sin) >> (W2V_SHIFT - 2);
+				// The negative half is the whole size negated and then halved, (-s1) >> 1, as
+				// tomb4 does (0x485FEC / 0x486006 `neg; sar 1`): for an odd size one unit more
+				// than -(s1 >> 1), which upstream's decompilation took (twin test, log 1075).
+				// The smoke and the fire's sparks the same.
+				sx1 = (((-s1) >> 1) * sin) >> (W2V_SHIFT - 2);
 				sx2 = (s1h * sin) >> (W2V_SHIFT - 2);
-				sy1 = (-s2h * sin) >> (W2V_SHIFT - 2);
+				sy1 = (((-s2) >> 1) * sin) >> (W2V_SHIFT - 2);
 				sy2 = (s2h * sin) >> (W2V_SHIFT - 2);
-				cx1 = (-s1h * cos) >> (W2V_SHIFT - 2);
+				cx1 = (((-s1) >> 1) * cos) >> (W2V_SHIFT - 2);
 				cx2 = (s1h * cos) >> (W2V_SHIFT - 2);
-				cy1 = (-s2h * cos) >> (W2V_SHIFT - 2);
+				cy1 = (((-s2) >> 1) * cos) >> (W2V_SHIFT - 2);
 				cy2 = (s2h * cos) >> (W2V_SHIFT - 2);
 				x1 = sx1 - cy1 + xyptr[0];
 				x2 = sx2 - cy1 + xyptr[0];
@@ -679,6 +816,19 @@ void S_DrawDrawSparks(SPARKS* sptr, int32_t smallest_size, int32_t* xyptr, int32
 				cB = ((0x5000 - z1) * sptr->B) >> 13;
 			}
 
+			// T4P_DEBUG_SPARK_DRAW: measure the actual drawn radius + colour of
+			// large sparks, to tell apart "clamped huge geometry" from
+			// "over-bright additive" (how the ABC coldinside waterfall-mist
+			// over-spawn was pinned to Scalar=6 TriggerWaterfallMist particles).
+			// getenv is cached - this is the per-spark hot path.
+			static const bool spark_draw_trace = T4P_GETENV("T4P_DEBUG_SPARK_DRAW") != NULL;
+			if (spark_draw_trace && s1h > 60) {
+				fprintf(stderr, "SPARKDRAW s1=%d s1h=%d z1=%d Size=%d Scalar=%d col=(%d,%d,%d) sptrRGB=(%d,%d,%d) Trans=%d Def=%d\n",
+				        s1, s1h, z1, (int)sptr->Size, (int)sptr->Scalar, cR, cG, cB,
+				        (int)sptr->R, (int)sptr->G, (int)sptr->B, (int)sptr->TransType, (int)sptr->Def);
+				fflush(stderr);
+			}
+
 			c1 = RGBA(cR, cG, cB, 0xFF);
 			v[0].color = c1;
 			v[1].color = c1;
@@ -689,14 +839,18 @@ void S_DrawDrawSparks(SPARKS* sptr, int32_t smallest_size, int32_t* xyptr, int32
 			v[2].specular = 0xFF000000;
 			v[3].specular = 0xFF000000;
 
-			if (sptr->TransType == 3) {
-				tex.drawtype = 5;
-			} else {
-				if (sptr->TransType)
-					tex.drawtype = 2;
-				else
-					tex.drawtype = 1;
-			}
+			// tomb4 (0x4861E0): any spark with a TransType is additive, one
+			// without is alpha-tested. This used to draw TransType 3 - the black
+			// smokes - subtractively in every game, which is what FLEP's "Enable
+			// new blending modes for particles" does and stock does not: with
+			// that patch the drawer takes TransType AS the draw type and the
+			// smokes are created with 5 (log 737, trng_flep_patches.h).
+			if (NGFlepExePatches()->spark_transtype_is_drawtype)
+				tex.drawtype = (int8_t)sptr->TransType;
+			else if (sptr->TransType)
+				tex.drawtype = 2;
+			else
+				tex.drawtype = 1;
 
 			tex.tpage = sprite->tpage;
 			tex.u1 = sprite->x1;
@@ -736,13 +890,13 @@ void S_DrawDrawSparks(SPARKS* sptr, int32_t smallest_size, int32_t* xyptr, int32
 			v[0].rhw = f_mpersp / z1 * f_moneopersp;
 			v[0].sz = f_a - v[0].rhw * f_boo;
 			v[0].color = c1;
-			v[0].specular = 0xFF000000;
+			v[0].specular = NGFlepExePatches()->spark_line_specular;   // 0xFF000000 (0x48BC55, log 784)
 			v[1].sx = (float)x2;
 			v[1].sy = (float)y2;
 			v[1].rhw = f_mpersp / z1 * f_moneopersp;
 			v[1].sz = f_a - v[1].rhw * f_boo;
 			v[1].color = c2;
-			v[1].specular = 0xFF000000;
+			v[1].specular = NGFlepExePatches()->spark_line_specular;
 			AddLineSorted(v, &v[1], 6);
 		}
 	}
@@ -811,14 +965,14 @@ void DrawBikeSpeedo(int32_t ux, int32_t uy, int32_t vel, int32_t maxVel, int32_t
 	v[0].sy = y + y0;
 	v[0].sz = f_mznear;
 	v[0].rhw = f_moneoznear;
-	v[0].color = 0xFFA0C0FF;
+	v[0].color = 0xFFFF0000;   // the last mark's colour, left standing (exe 0x48A824, 0x48B725)
 	v[0].specular = 0xFF000000;
 
 	v[1].sx = x + x1;
 	v[1].sy = y + y1;
 	v[1].sz = f_mznear;
 	v[1].rhw = f_moneoznear;
-	v[1].color = 0xFFA0C0FF;
+	v[1].color = 0xFFFF0000;
 	v[1].specular = 0xFF000000;
 	AddLineSorted(v, &v[1], 6);
 }
@@ -841,17 +995,10 @@ void Draw2DSprite(int32_t x, int32_t y, int32_t slot, int32_t unused, int32_t un
 	v[2].specular = 0xFF000000;
 	v[3].specular = 0xFF000000;
 
-	if (slot == unused) {	//'unused' is the current gear, fight me
-		v[0].color = 0xFFFFFFFF;
-		v[1].color = 0xFFFFFFFF;
-		v[2].color = 0xFFFFFFFF;
-		v[3].color = 0xFFFFFFFF;
-	} else {
-		v[0].color = 0xFF404040;
-		v[1].color = 0xFF404040;
-		v[2].color = 0xFF404040;
-		v[3].color = 0xFF404040;
-	}
+	v[0].color = 0xFFFFFFFF;   // white, as the exe (0x48B29E)
+	v[1].color = 0xFFFFFFFF;
+	v[2].color = 0xFFFFFFFF;
+	v[3].color = 0xFFFFFFFF;
 
 	tex.drawtype = 1;
 	tex.flag = 0;
@@ -870,13 +1017,19 @@ void Draw2DSprite(int32_t x, int32_t y, int32_t slot, int32_t unused, int32_t un
 void DrawJeepSpeedo(int32_t ux, int32_t uy, int32_t vel, int32_t maxVel, int32_t turboVel, int32_t size, int32_t spriteSlot) { //ux and uy are not used
 	GFXTLVERTEX* v;
 	float p, x, y, x0, y0, x1, y1;
-	int32_t rSize, rVel, rMVel, rTVel, angle, sX, sY;
+	int32_t rSize, rVel, rMVel, rTVel, angle;
 
 	v = MyVertexBuffer;
 
 	p = (float)GetFixedScale(1);
 	x = float(phd_winwidth - GetFixedScale(80));
 	y = float(phd_winheight - GetFixedScale(32));
+
+	// The exe's jeep dial (0x48B330, log 1041): one sprite - the gear she is in - a mark
+	// every 2048 up to the turbo speed, so a quarter circle, and the needle in the colour
+	// of the last mark, red, as the motorbike's. Upstream drew the PlayStation's: both
+	// gears with the other one dimmed, 17 marks over three eighths of a circle, a blue needle.
+	Draw2DSprite(int32_t(x + 24 * p), int32_t(y - 16 * p), spriteSlot + 17, 0, 0);
 	rSize = (7 * size) >> 3;
 	rVel = abs(vel >> 1);
 
@@ -889,10 +1042,9 @@ void DrawJeepSpeedo(int32_t ux, int32_t uy, int32_t vel, int32_t maxVel, int32_t
 
 	rMVel = maxVel >> 1;
 	rTVel = turboVel >> 1;
-	rTVel += rTVel >> 1;
 	angle = -0x4000;
 
-	for (int32_t i = 0; i <= rTVel; i += 1536) {
+	for (int32_t i = 0; i <= rTVel; i += (BLOCK_SIZE * 2)) {
 		x0 = ((rSize * (phd_sin(angle + i)) >> (W2V_SHIFT - 1)) - ((rSize * phd_sin(angle + i)) >> (W2V_SHIFT + 1))) * (p + (p / 4.0F));
 		y0 = (-(rSize * phd_cos(angle + i)) >> W2V_SHIFT) * (p * 2);
 		x1 = ((size * (phd_sin(angle + i)) >> (W2V_SHIFT - 1)) - ((size * phd_sin(angle + i)) >> (W2V_SHIFT + 1))) * (p + (p / 4.0F));
@@ -927,30 +1079,43 @@ void DrawJeepSpeedo(int32_t ux, int32_t uy, int32_t vel, int32_t maxVel, int32_t
 	x1 = ((size * (phd_sin(angle + rVel)) >> (W2V_SHIFT - 1)) - ((size * phd_sin(angle + rVel)) >> (W2V_SHIFT + 1))) * (p + (p / 4.0F));
 	y1 = (-(size * phd_cos(angle + rVel)) >> W2V_SHIFT) * (p * 2);
 
-	sX = int32_t(x + 16 * (p + (p / 4.0F)));
-	sY = int32_t(y - 20 * (p * 2));
-	Draw2DSprite(sX, sY, 17, spriteSlot + 17, 0);
-
-	sY = int32_t(y - 6 * (p * 2));
-	Draw2DSprite(sX, sY, 18, spriteSlot + 17, 0);
-
 	v[0].sx = x + x0;
 	v[0].sy = y + y0;
 	v[0].sz = f_mznear;
 	v[0].rhw = f_moneoznear;
-	v[0].color = 0xFFA0C0FF;
+	v[0].color = 0xFFFF0000;   // the last mark's colour, left standing (exe 0x48A824, 0x48B725)
 	v[0].specular = 0xFF000000;
 
 	v[1].sx = x + x1;
 	v[1].sy = y + y1;
 	v[1].sz = f_mznear;
 	v[1].rhw = f_moneoznear;
-	v[1].color = 0xFFA0C0FF;
+	v[1].color = 0xFFFF0000;
 	v[1].specular = 0xFF000000;
 	AddLineSorted(v, &v[1], 6);
 }
 
+// A debris vertex colour (RGBONLY: blue in the low byte) through a FLEP vertex
+// shader rule's two blends; T4P_DEBUG_FLEP_VS=1 traces the first vertex of a
+// recoloured piece twice a second.
+static int32_t DebrisVertexShaderColour(const NG_FLEP_VS_RULE *rule, int32_t c, int16_t stamp, int32_t vertex) {
+	int32_t bgr[3] = { c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF };
+	NGFlepVertexShaderBlend(rule, bgr);
+	const int32_t out = RGBONLY(bgr[2], bgr[1], bgr[0]);
+	static int32_t traced_gc = -1;
+	if (vertex == 0 && traced_gc != GlobalCounter && (GlobalCounter % 15) == 0 && T4P_GETENV("T4P_DEBUG_FLEP_VS")) {
+		traced_gc = GlobalCounter;
+		fprintf(stderr, "T4P_DEBUG_FLEP_VS: gc=%d debris stamp %#06x (slot %d mesh %d) rule %d (type %d): (%d,%d,%d) -> (%d,%d,%d)\n",
+		        GlobalCounter, (uint16_t)stamp, (int16_t)(uint16_t)((uint16_t)stamp << 6) >> 6, stamp >> 10,
+		        int32_t(rule - NGFlepExePatches()->vertex_shader_rules) + 1, rule->type,
+		        (c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF, bgr[2], bgr[1], bgr[0]);
+	}
+	return out;
+}
+
 void DrawDebris() {
+	// The view coordinates below are the fixed sum >> 14 in tomb4 (0x487A01 ... `sar reg,0xe`): down, not towards
+	// zero - floorf; upstream's decompilation truncated, one unit off left of or above the view's axis (log 1075).
 	DEBRIS_STRUCT* dptr;
 	TEXTURESTRUCT* tex;
 	GFXTLVERTEX* v;
@@ -973,32 +1138,42 @@ void DrawDebris() {
 
 		phd_PushMatrix();
 		phd_TranslateAbs(dptr->x, dptr->y, dptr->z);
-		phd_RotY(dptr->YRot << 8);
-		phd_RotX(dptr->XRot << 8);
+
+		// The exe only translates (0x48796F); the two turns are FLEP's "Rotate
+		// debris", which upstream had for every game (log 739).
+		if (NGFlepExePatches()->debris_rotates) {
+			phd_RotY(dptr->YRot << 8);
+			phd_RotX(dptr->XRot << 8);
+		}
 
 		offsets[0] = dptr->XYZOffsets1[0];
 		offsets[1] = dptr->XYZOffsets1[1];
 		offsets[2] = dptr->XYZOffsets1[2];
-		XY[0] = int32_t(mMXPtr[M03] + mMXPtr[M00] * offsets[0] + mMXPtr[M01] * offsets[1] + mMXPtr[M02] * offsets[2]);
-		XY[1] = int32_t(mMXPtr[M13] + mMXPtr[M10] * offsets[0] + mMXPtr[M11] * offsets[1] + mMXPtr[M12] * offsets[2]);
-		Z[0] = int32_t(mMXPtr[M23] + mMXPtr[M20] * offsets[0] + mMXPtr[M21] * offsets[1] + mMXPtr[M22] * offsets[2]);
+		XY[0] = (int32_t)floorf(mMXPtr[M03] + mMXPtr[M00] * offsets[0] + mMXPtr[M01] * offsets[1] + mMXPtr[M02] * offsets[2]);
+		XY[1] = (int32_t)floorf(mMXPtr[M13] + mMXPtr[M10] * offsets[0] + mMXPtr[M11] * offsets[1] + mMXPtr[M12] * offsets[2]);
+		Z[0] = (int32_t)floorf(mMXPtr[M23] + mMXPtr[M20] * offsets[0] + mMXPtr[M21] * offsets[1] + mMXPtr[M22] * offsets[2]);
 
 		offsets[0] = dptr->XYZOffsets2[0];
 		offsets[1] = dptr->XYZOffsets2[1];
 		offsets[2] = dptr->XYZOffsets2[2];
-		XY[2] = int32_t(mMXPtr[M03] + mMXPtr[M00] * offsets[0] + mMXPtr[M01] * offsets[1] + mMXPtr[M02] * offsets[2]);
-		XY[3] = int32_t(mMXPtr[M13] + mMXPtr[M10] * offsets[0] + mMXPtr[M11] * offsets[1] + mMXPtr[M12] * offsets[2]);
-		Z[1] = int32_t(mMXPtr[M23] + mMXPtr[M20] * offsets[0] + mMXPtr[M21] * offsets[1] + mMXPtr[M22] * offsets[2]);
+		XY[2] = (int32_t)floorf(mMXPtr[M03] + mMXPtr[M00] * offsets[0] + mMXPtr[M01] * offsets[1] + mMXPtr[M02] * offsets[2]);
+		XY[3] = (int32_t)floorf(mMXPtr[M13] + mMXPtr[M10] * offsets[0] + mMXPtr[M11] * offsets[1] + mMXPtr[M12] * offsets[2]);
+		Z[1] = (int32_t)floorf(mMXPtr[M23] + mMXPtr[M20] * offsets[0] + mMXPtr[M21] * offsets[1] + mMXPtr[M22] * offsets[2]);
 
 		offsets[0] = dptr->XYZOffsets3[0];
 		offsets[1] = dptr->XYZOffsets3[1];
 		offsets[2] = dptr->XYZOffsets3[2];
-		XY[4] = int32_t(mMXPtr[M03] + mMXPtr[M00] * offsets[0] + mMXPtr[M01] * offsets[1] + mMXPtr[M02] * offsets[2]);
-		XY[5] = int32_t(mMXPtr[M13] + mMXPtr[M10] * offsets[0] + mMXPtr[M11] * offsets[1] + mMXPtr[M12] * offsets[2]);
-		Z[2] = int32_t(mMXPtr[M23] + mMXPtr[M20] * offsets[0] + mMXPtr[M21] * offsets[1] + mMXPtr[M22] * offsets[2]);
+		XY[4] = (int32_t)floorf(mMXPtr[M03] + mMXPtr[M00] * offsets[0] + mMXPtr[M01] * offsets[1] + mMXPtr[M02] * offsets[2]);
+		XY[5] = (int32_t)floorf(mMXPtr[M13] + mMXPtr[M10] * offsets[0] + mMXPtr[M11] * offsets[1] + mMXPtr[M12] * offsets[2]);
+		Z[2] = (int32_t)floorf(mMXPtr[M23] + mMXPtr[M20] * offsets[0] + mMXPtr[M21] * offsets[1] + mMXPtr[M22] * offsets[2]);
 
 		setXYZ3(v, XY[0], XY[1], Z[0], XY[2], XY[3], Z[1], XY[4], XY[5], Z[2], clipflags);
 		phd_PopMatrix();
+
+		// FLEP's vertex shader (0x487964 -> 0x816DD0, log 898): the rule for the
+		// slot and mesh the piece was stamped with recolours its three vertex
+		// colours before the split (0x816E60 / 0x816EB0 / 0x816F00).
+		const NG_FLEP_VS_RULE *piece_rule = NGFlepExePatches()->vertex_shader_base ? NGFlepVertexShaderStampRule(dptr->vs_stamp) : NULL;
 
 		c = dptr->color1 & 0xFF;
 		r = ((c * dptr->r) >> 8) + CLRR(dptr->ambient);
@@ -1015,6 +1190,8 @@ void DrawDebris() {
 			b = 255;
 
 		c = RGBONLY(r, g, b);
+		if (piece_rule)
+			c = DebrisVertexShaderColour(piece_rule, c, dptr->vs_stamp, 0);
 		CalcColorSplit(c, &v[0].color);
 
 		c = dptr->color2 & 0xFF;
@@ -1032,6 +1209,8 @@ void DrawDebris() {
 			b = 255;
 
 		c = RGBONLY(r, g, b);
+		if (piece_rule)
+			c = DebrisVertexShaderColour(piece_rule, c, dptr->vs_stamp, 1);
 		CalcColorSplit(c, &v[1].color);
 
 		c = dptr->color3 & 0xFF;
@@ -1049,6 +1228,8 @@ void DrawDebris() {
 			b = 255;
 
 		c = RGBONLY(r, g, b);
+		if (piece_rule)
+			c = DebrisVertexShaderColour(piece_rule, c, dptr->vs_stamp, 2);
 		CalcColorSplit(c, &v[2].color);
 
 		v[0].color |= 0xFF000000;
@@ -1064,7 +1245,10 @@ void DrawDebris() {
 		if (dptr->flags & 1)
 			tex->drawtype = 2;
 
-		if (!tex->drawtype)
+		// A piece carries the fog alpha 0xFF (exe 0x487DB2) and shines through the distance
+		// fog; a texture bucket's faces cannot be told apart in this port's shader, so under
+		// distance fog an opaque piece goes to the sort list, which can (polyinsert.h).
+		if (!tex->drawtype && IsVolumetric())
 			AddTriZBuffer(v, 0, 1, 2, tex, 1);
 		else if (tex->drawtype <= 2)
 			AddTriSorted(v, 0, 1, 2, tex, 1);
@@ -1211,6 +1395,28 @@ void S_DrawDarts(ITEM_INFO* item) {
 	int32_t x1, y1, z1, x2, y2, z2, num, mxx, mxy, mxz;
 	float zv;
 
+	// TRNG's patch 0xF5 (log 882): a CUST_DARTS record hides the dart or gives its two colours
+	// (the exe's two immediates: the head's colour, and the tail's with both specular words).
+	uint32_t head_colour = 0xFF783C14, tail_colour = 0xFF000000;
+	if (ng_script_is_trng) {
+		const NG_CUST_DARTS *rec = NGCustDartsForDart(item);
+		if (NGCustDartsTrace()) {
+			static int32_t draw_lines = 0;
+			if (draw_lines < 40) {
+				draw_lines++;
+				fprintf(stderr, "DARTS: gc=%u draw dart %d: record %d%s head %#x tail %#x\n", (uint32_t)GlobalCounter, (int32_t)(item - items),
+				        rec ? rec->id : -1, rec && (rec->flags & NG_DRT_HIDE_DART) ? " HIDDEN" : "", rec ? rec->primary : head_colour,
+				        rec ? rec->secondary : tail_colour);
+			}
+		}
+		if (rec) {
+			if (rec->flags & NG_DRT_HIDE_DART)
+				return;
+			head_colour = rec->primary;
+			tail_colour = rec->secondary;
+		}
+	}
+
 	v = MyVertexBuffer;
 
 	phd_PushMatrix();
@@ -1237,18 +1443,30 @@ void S_DrawDarts(ITEM_INFO* item) {
 		v[0].sy = (float)y1;
 		v[0].sz = f_a - zv * f_boo;
 		v[0].rhw = zv;
-		v[0].color = 0xFF000000;
-		v[0].specular = 0xFF000000;
+		v[0].color = tail_colour;
+		v[0].specular = tail_colour;
 		v[1].sx = (float)x2;
 		v[1].sy = (float)y2;
 		v[1].sz = f_a - zv * f_boo;
 		v[1].rhw = zv;
-		v[1].color = 0xFF783C14;
-		v[1].specular = 0xFF000000;
+		v[1].color = head_colour;
+		v[1].specular = tail_colour;
 		AddLineSorted(v, &v[1], 6);
 	}
 
 	phd_PopMatrix();
+}
+
+// The far limit of the sky and of the effects' own vertices: the exe's FarWorld
+// float (0x4B249C; the compares at 0x47E287, 0x4837C1.., 0x486857..), which TRNG
+// sets from the far view - not the fog's end, which TRNG's FogRange= moves in
+// Direct3D alone. The two are 20 blocks each in stock; the port compared with the
+// fog's end until log 1029.
+static float FarWorldLimit() {
+	if (get_game_mod_level_environment_info(gfCurrentLevel)->disable_distance_limit)
+		return f_zfar;
+
+	return (std::max)(ClipRange, tomb4.minimum_clip_range * float(BLOCK_SIZE));
 }
 
 void ClipCheckPoint(GFXTLVERTEX* v, float x, float y, float z, int16_t* clip) {
@@ -1265,7 +1483,7 @@ void ClipCheckPoint(GFXTLVERTEX* v, float x, float y, float z, int16_t* clip) {
 	else {
 		perspz = f_mpersp / v->sz;
 
-		if (v->sz > LevelFogEnd) {
+		if (v->sz > FarWorldLimit()) {
 			v->sz = f_zfar;
 			clipdistance = 256;
 		}
@@ -1550,7 +1768,7 @@ void setXYZ4(GFXTLVERTEX* v, int32_t x1, int32_t y1, int32_t z1, int32_t x2, int
 	else {
 		zv = f_mpersp / v->sz;
 
-		if (v->sz > LevelFogEnd) {
+		if (v->sz > FarWorldLimit()) {
 			clip_distance = 256;
 			v->sz = f_zfar;
 		}
@@ -1582,7 +1800,7 @@ void setXYZ4(GFXTLVERTEX* v, int32_t x1, int32_t y1, int32_t z1, int32_t x2, int
 	else {
 		zv = f_mpersp / v->sz;
 
-		if (v->sz > LevelFogEnd) {
+		if (v->sz > FarWorldLimit()) {
 			clip_distance = 256;
 			v->sz = f_zfar;
 		}
@@ -1614,7 +1832,7 @@ void setXYZ4(GFXTLVERTEX* v, int32_t x1, int32_t y1, int32_t z1, int32_t x2, int
 	else {
 		zv = f_mpersp / v->sz;
 
-		if (v->sz > LevelFogEnd) {
+		if (v->sz > FarWorldLimit()) {
 			clip_distance = 256;
 			v->sz = f_zfar;
 		}
@@ -1646,7 +1864,7 @@ void setXYZ4(GFXTLVERTEX* v, int32_t x1, int32_t y1, int32_t z1, int32_t x2, int
 	else {
 		zv = f_mpersp / v->sz;
 
-		if (v->sz > LevelFogEnd) {
+		if (v->sz > FarWorldLimit()) {
 			clip_distance = 256;
 			v->sz = f_zfar;
 		}
@@ -1683,7 +1901,7 @@ void setXYZ3(GFXTLVERTEX* v, int32_t x1, int32_t y1, int32_t z1, int32_t x2, int
 	else {
 		zv = f_mpersp / v->sz;
 
-		if (v->sz > LevelFogEnd) {
+		if (v->sz > FarWorldLimit()) {
 			clip_distance = 256;
 			v->sz = f_zfar;
 		}
@@ -1715,7 +1933,7 @@ void setXYZ3(GFXTLVERTEX* v, int32_t x1, int32_t y1, int32_t z1, int32_t x2, int
 	} else {
 		zv = f_mpersp / v->sz;
 
-		if (v->sz > LevelFogEnd) {
+		if (v->sz > FarWorldLimit()) {
 			clip_distance = 256;
 			v->sz = f_zfar;
 		}
@@ -1747,7 +1965,7 @@ void setXYZ3(GFXTLVERTEX* v, int32_t x1, int32_t y1, int32_t z1, int32_t x2, int
 	} else {
 		zv = f_mpersp / v->sz;
 
-		if (v->sz > LevelFogEnd) {
+		if (v->sz > FarWorldLimit()) {
 			clip_distance = 256;
 			v->sz = f_zfar;
 		}
@@ -1770,6 +1988,10 @@ void setXYZ3(GFXTLVERTEX* v, int32_t x1, int32_t y1, int32_t z1, int32_t x2, int
 	clip[2] = clip_distance;
 }
 
+bool ScreenIsFadedOut() {
+	return DoFade == 2 && FadeEnd == 255;
+}
+
 void SetFade(int32_t start, int32_t end) {
 	DoFade = 1;
 	FadeVal = start;
@@ -1788,6 +2010,12 @@ void DrawLaserSightSprite() {
 	int32_t* pos = nullptr;
 	float perspz = 0.0;
 	int32_t s = 0;
+
+	// TRNG's patch 0x135 (0x100da1bd): BKGDF_HIDE_SPRITE_LASER_SIGHT (log 1214).
+	if (NGLaserSightDotHidden()) {
+		LaserSightActive = 0;
+		return;
+	}
 
 	v = MyVertexBuffer;
 	XY = (int32_t*)&tsv_buffer[0];
@@ -1845,8 +2073,12 @@ void DrawSprite(int32_t x, int32_t y, int32_t slot, int32_t col, int32_t size, i
 
 	if (z)
 		setXY4(v, x - s, y - s, x + s, y - s, x - s, y + s, x + s, y + s, int32_t(z + f_mznear), clipflags);
-	else
+	else {
+		// The script lens flare's sun: at the far plane, behind the scene (exe DrawSprite
+		// 0x4898BF). Held at tomb4's 20480 from log 966 to 1039, while this port's shader
+		// fogged sprites by depth.
 		setXY4(v, x - s, y - s, x + s, y - s, x - s, y + s, x + s, y + s, (int32_t)f_mzfar, clipflags);
+	}
 
 	sprite = &spriteinfo[slot + objects[T4PlusGetDefaultSpritesSlotID()].mesh_index];
 	v[0].specular = 0xFF000000;
@@ -1871,7 +2103,26 @@ void DrawSprite(int32_t x, int32_t y, int32_t slot, int32_t col, int32_t size, i
 	AddQuadSorted(v, 0, 1, 3, 2, &tex, 0);
 }
 
-void ShowTitle() {
+// FLEP "Title logo fade in" (log 921): the patch's two counters and its alpha
+// byte (exe 0x84D714, 0x84D716, 0x84D71C). DoTitle zeroes the counters each
+// time the title is loaded (the patch's hook at 0x45153D).
+static uint16_t title_logo_wait_count;
+static uint16_t title_logo_fade_count;
+static uint8_t title_logo_alpha = 0xFF;
+static bool title_logo_deferred;
+static uint32_t title_logo_deferred_colour;
+
+void ResetTitleLogoFade() {
+	title_logo_wait_count = 0;
+	title_logo_fade_count = 0;
+	if (T4P_GETENV("T4P_DEBUG_TITLE_LOGO_FADE")) {
+		fprintf(stderr, "TITLE_LOGO_FADE: counters reset (title loaded)\n");
+		fflush(stderr);
+	}
+}
+
+// The two logo quads (the body of the exe's routine at 0x488ED0).
+static void DrawTitleLogoQuads(uint32_t logo_colour, int16_t logo_drawtype) {
 	GFXTLVERTEX* v;
 	TEXTURESTRUCT tex = {};
 	float x, y, w;
@@ -1888,37 +2139,57 @@ void ShowTitle() {
 	y = phd_winymin + w;
 
 	if (get_game_mod_global_info()->show_logo_in_title) {
+		// T4P_DEBUG_TEXTURE_POOL_TRACE: which pages the logo resolves to, once
+		// per change. This is the reference that broke when the savegame panel
+		// inserted pages, and it is silent until the numbers move.
+		if (T4P_GETENV("T4P_DEBUG_TEXTURE_POOL_TRACE")) {
+			static int32_t reported_n = -1, reported_inserted = -1;
+			if (reported_n != nTextures || reported_inserted != NGInsertedTexturePageCount()) {
+				reported_n = nTextures;
+				reported_inserted = NGInsertedTexturePageCount();
+				fprintf(stderr, "TEXTURE_POOL_TRACE: ShowTitle nTextures=%d inserted=%d -> logo pages %d,%d (font=%d sky=%d)\n",
+				        nTextures, reported_inserted, nTextures - 4 - reported_inserted,
+				        nTextures - 3 - reported_inserted, nTextures - 2, nTextures - 1);
+				fflush(stderr);
+			}
+		}
+
 		v[0].sx = x;
 		v[0].sy = (float)phd_winymin;
 		v[0].sz = 0;
 		v[0].rhw = f_moneoznear;
-		v[0].color = 0xFFFFFFFF;
+		v[0].color = logo_colour;
 		v[0].specular = 0xFF000000;
 
 		v[1].sx = w + x;
 		v[1].sy = (float)phd_winymin;
 		v[1].sz = 0;
 		v[1].rhw = f_moneoznear;
-		v[1].color = 0xFFFFFFFF;
+		v[1].color = logo_colour;
 		v[1].specular = 0xFF000000;
 
 		v[2].sx = w + x;
 		v[2].sy = y;
 		v[2].sz = 0;
 		v[2].rhw = f_moneoznear;
-		v[2].color = 0xFFFFFFFF;
+		v[2].color = logo_colour;
 		v[2].specular = 0xFF000000;
 
 		v[3].sx = x;
 		v[3].sy = y;
 		v[3].sz = 0;
 		v[3].rhw = f_moneoznear;
-		v[3].color = 0xFFFFFFFF;
+		v[3].color = logo_colour;
 		v[3].specular = 0xFF000000;
 
-		tex.drawtype = 1;
+		tex.drawtype = logo_drawtype;
 		tex.flag = 0;
-		tex.tpage = uint16_t(nTextures - 4);
+		// The logo pair is counted back from the END of the pool, so it has to
+		// skip any page this port inserted ahead of the font/sky pair - opening
+		// a level's own SavegamePanel= inserts two, and without this the title
+		// menu drew the panel's background and a save's picture where the logo
+		// belongs (2026-09-06). See NGInsertedTexturePageCount().
+		tex.tpage = uint16_t(nTextures - 4 - NGInsertedTexturePageCount());
 		tex.u1 = float(1.0F / 256.0F);
 		tex.v1 = float(1.0F / 256.0F);
 		tex.u2 = 1.0F - float(1.0F / 256.0F);
@@ -1933,33 +2204,33 @@ void ShowTitle() {
 		v[0].sy = phd_winymin;
 		v[0].sz = 0;
 		v[0].rhw = f_moneoznear;
-		v[0].color = 0xFFFFFFFF;
+		v[0].color = logo_colour;
 		v[0].specular = 0xFF000000;
 
 		v[1].sx = x + 2 * w;
 		v[1].sy = (float)phd_winymin;
 		v[1].sz = 0;
 		v[1].rhw = f_moneoznear;
-		v[1].color = 0xFFFFFFFF;
+		v[1].color = logo_colour;
 		v[1].specular = 0xFF000000;
 
 		v[2].sx = x + 2 * w;
 		v[2].sy = y;
 		v[2].sz = 0;
 		v[2].rhw = f_moneoznear;
-		v[2].color = 0xFFFFFFFF;
+		v[2].color = logo_colour;
 		v[2].specular = 0xFF000000;
 
 		v[3].sx = w + x;
 		v[3].sy = y;
 		v[3].sz = 0;
 		v[3].rhw = f_moneoznear;
-		v[3].color = 0xFFFFFFFF;
+		v[3].color = logo_colour;
 		v[3].specular = 0xFF000000;
 
-		tex.drawtype = 1;
+		tex.drawtype = logo_drawtype;
 		tex.flag = 0;
-		tex.tpage = uint16_t(nTextures - 3);
+		tex.tpage = uint16_t(nTextures - 3 - NGInsertedTexturePageCount());
 		tex.u1 = float(1.0F / 256.0F);
 		tex.v1 = float(1.0F / 256.0F);
 		tex.u2 = 1.0F - float(1.0F / 256.0F);
@@ -1970,6 +2241,88 @@ void ShowTitle() {
 		tex.v4 = 1.0F - float(1.0F / 256.0F);
 		AddQuadSorted(v, 0, 1, 2, 3, &tex, 1);
 	}
+}
+
+void ShowTitle() {
+	uint32_t logo_colour = 0xFFFFFFFF;
+	int16_t logo_drawtype = 1;
+
+	// The patch's routine at 0x84D69F, entered before anything else here.
+	const NG_FLEP_EXE_PATCHES *flep = NGFlepExePatches();
+	if (flep->title_logo_fade_patched) {
+		const bool trace = T4P_GETENV("T4P_DEBUG_TITLE_LOGO_FADE") != nullptr;
+		if (title_logo_wait_count != flep->title_logo_wait_frames) {
+			title_logo_wait_count++;
+			if (trace) {
+				fprintf(stderr, "TITLE_LOGO_FADE: waiting %u of %u, logo not drawn\n",
+				        (uint32_t)title_logo_wait_count, (uint32_t)flep->title_logo_wait_frames);
+				fflush(stderr);
+			}
+			return;
+		}
+		const int32_t count = title_logo_fade_count;
+		const int32_t fade = flep->title_logo_fade_frames;
+		if (fade >= count) {
+			title_logo_alpha = fade == count ? 0xFF : (uint8_t)(count * 255 / fade);
+			title_logo_fade_count++;
+			if (trace) {
+				static auto start = std::chrono::steady_clock::now();
+				if (count == 0)
+					start = std::chrono::steady_clock::now();
+				fprintf(stderr, "TITLE_LOGO_FADE: call %d of %d alpha=%u at %lld ms\n", count, fade,
+				        (uint32_t)title_logo_alpha,
+				        (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
+				            std::chrono::steady_clock::now() - start).count());
+				fflush(stderr);
+			}
+		}
+		// Alpha 0 (the first call): the exe's alpha test (reference 0, "not
+		// equal", 0x474F88) rejects every pixel, so nothing is drawn and no
+		// depth is written. The port's blended shader discards a pixel only
+		// when its colour is 0 as well, and would write the letters' depth.
+		if (!title_logo_alpha)
+			return;
+		logo_colour = ((uint32_t)title_logo_alpha << 24) | 0x00FFFFFF;
+		logo_drawtype = 7;
+		// T4P_DEBUG_TITLE_LOGO_OVER_SCENE=1: draw the fading logo at the END
+		// of the frame, over the finished scene (see DrawDeferredTitleLogo).
+		if (T4P_GETENV("T4P_DEBUG_TITLE_LOGO_OVER_SCENE")) {
+			title_logo_deferred = true;
+			title_logo_deferred_colour = logo_colour;
+			return;
+		}
+	}
+
+	// 0xC4A238 / 0xC4A25E: not before the title's script calls for it, then with a growing alpha (log 1300).
+	if (trep_extras.title_logo_on_call) {
+		const int32_t alpha = TrepTitleLogoAlpha();
+		if (!alpha)
+			return;
+		logo_colour = ((uint32_t)alpha << 24) | 0x00FFFFFF;
+		logo_drawtype = 7;
+	}
+
+	DrawTitleLogoQuads(logo_colour, logo_drawtype);
+}
+
+// The original adds the logo to the sort list BEFORE the scene is drawn, so in
+// a title whose camera sees the sky it is flushed with the sky (OutputSky,
+// exe 0x487240..), over the cleared screen, and its depth keeps the rooms out
+// of the letters: a fading logo there is "logo times alpha over black", dark
+// solid letters that light up - not a see-through logo. That is what the
+// port draws. With T4P_DEBUG_TITLE_LOGO_OVER_SCENE=1 the fading logo is drawn
+// from S_OutputPolyList instead, after the scene, and blends over it.
+bool TitleLogoIsDeferred() {
+	return title_logo_deferred;
+}
+
+void DrawDeferredTitleLogo() {
+	if (!title_logo_deferred)
+		return;
+	title_logo_deferred = false;
+	const int32_t poly_type = nPolyType;
+	DrawTitleLogoQuads(title_logo_deferred_colour, 7);
+	nPolyType = poly_type;
 }
 
 void SetUpLensFlare(int32_t x, int32_t y, int32_t z, GAME_VECTOR* lfobj) {
@@ -2368,15 +2721,19 @@ void DrawWraithTrail(ITEM_INFO* item) {
 			if (Z[0] <= f_mznear || Z[0] >= 20480)
 				continue;
 
+			// Faded from 12288 to 20480: (0x5000 - z) / 0x2000, as the exe's (0x488CFD `mov esi,0x5000; sub esi,ecx`) - upstream's
+			// decompilation took (12288 - z), negative there: the far trail came out in garbage colours (log 1076). The exe also puts the
+			// colour's low byte (the wraith's blue) in the red place and its red in the blue, so a fire wraith's orange trail turned bluish
+			// where it fades - an error of the original, corrected by the port's ruling (log 1077): each channel stays its own.
 			if (Z[0] > 12288) {
-				r = ((Z[1] & 0xFF) * (12288 - Z[0])) >> 13;
-				g = (((Z[1] >> 8) & 0xFF) * (12288 - Z[0])) >> 13;
-				b = (((Z[1] >> 16) & 0xFF) * (12288 - Z[0])) >> 13;
+				r = (((Z[1] >> 16) & 0xFF) * (20480 - Z[0])) >> 13;
+				g = (((Z[1] >> 8) & 0xFF) * (20480 - Z[0])) >> 13;
+				b = ((Z[1] & 0xFF) * (20480 - Z[0])) >> 13;
 				c0 = RGBA(r, g, b, 0xFF);
 
-				r = ((Z[3] & 0xFF) * (12288 - Z[0])) >> 13;
-				g = (((Z[3] >> 8) & 0xFF) * (12288 - Z[0])) >> 13;
-				b = (((Z[3] >> 16) & 0xFF) * (12288 - Z[0])) >> 13;
+				r = (((Z[3] >> 16) & 0xFF) * (20480 - Z[0])) >> 13;
+				g = (((Z[3] >> 8) & 0xFF) * (20480 - Z[0])) >> 13;
+				b = ((Z[3] & 0xFF) * (20480 - Z[0])) >> 13;
 				c1 = RGBA(r, g, b, 0xFF);
 			} else {
 				c0 = Z[1];
@@ -2441,8 +2798,12 @@ void DrawDrips() {
 		pos[1] = drip->y - lara_item->pos.y_pos;
 		pos[2] = drip->z - lara_item->pos.z_pos;
 
-		if (pos[0] < -20480 || pos[0] > 20480 || pos[1] < -20480 || pos[1] > 20480 || pos[2] < -20480 || pos[2] > 20480)
+		// Further than 0x5000 from Lara a drip is switched off, as in tomb4 (0x48859D
+		// `mov b[ebp+0xc],0`); upstream's decompilation only skipped it (twin test, log 1075).
+		if (pos[0] < -20480 || pos[0] > 20480 || pos[1] < -20480 || pos[1] > 20480 || pos[2] < -20480 || pos[2] > 20480) {
+			drip->On = 0;
 			continue;
+		}
 
 		vec.x = pos[0] * mMXPtr[M00] + pos[1] * mMXPtr[M01] + pos[2] * mMXPtr[M02] + mMXPtr[M03];
 		vec.y = pos[0] * mMXPtr[M10] + pos[1] * mMXPtr[M11] + pos[2] * mMXPtr[M12] + mMXPtr[M13];
@@ -2457,7 +2818,7 @@ void DrawDrips() {
 
 		if (room[drip->RoomNumber].flags & ROOM_NOT_INSIDE) {
 			pos[0] -= SmokeWindX >> 1;
-			pos[1] -= SmokeWindZ >> 1;
+			pos[2] -= SmokeWindZ >> 1;	// z, as tomb4 (0x48837D); upstream's decompilation moved y (log 1075)
 		}
 
 		vec.x = pos[0] * mMXPtr[M00] + pos[1] * mMXPtr[M01] + pos[2] * mMXPtr[M02] + mMXPtr[M03];
@@ -2494,7 +2855,7 @@ void DrawDrips() {
 			v[0].sz = (float)z0;
 			v[0].rhw = f_mpersp / v[0].sz * f_moneopersp;
 			v[0].color = RGBA(r, g, b, 0xFF);
-			v[0].specular = 0xFF000000;
+			v[0].specular = NGFlepExePatches()->drip_specular;   // 0xFF000000 (0x488563, log 784)
 
 			r >>= 1;
 			g >>= 1;
@@ -2505,7 +2866,7 @@ void DrawDrips() {
 			v[1].sz = (float)z1;
 			v[1].rhw = f_mpersp / v[1].sz * f_moneopersp;
 			v[1].color = RGBA(r, g, b, 0xFF);
-			v[1].specular = 0xFF000000;
+			v[1].specular = NGFlepExePatches()->drip_specular;
 
 			AddLineSorted(v, &v[1], 6);
 		}
@@ -2536,7 +2897,7 @@ void DrawBubbles() {
 	Z = (int32_t*)&tsv_buffer[512];
 	offsets = (int32_t*)&tsv_buffer[1024];
 
-	for (int32_t i = 0; i < 40; i++) {
+	for (int32_t i = 0; i < NGFlepExePatches()->max_bubbles; i++) {
 		if (!bubble->size) {
 			bubble++;
 			continue;
@@ -2578,6 +2939,10 @@ void DrawBubbles() {
 
 		if (size > 128) {
 			bubble->size = 0;
+			// The exe jumps PAST its `add edi,18h` here (0x4840C1 -> 0x48424E), so
+			// the same bubble is looked at again and the last one of the table not
+			// at all that frame. An error of the original, corrected (log 819).
+			bubble++;
 			continue;
 		}
 
@@ -2625,6 +2990,8 @@ void DrawBubbles() {
 }
 
 void DrawShockwaves() {
+	// The view coordinates below are the fixed sum >> 14 in tomb4 (0x48A977 ... `sar reg,0xe`): down, not towards
+	// zero - floorf; upstream's decompilation truncated, one unit off left of or above the view's axis (log 1075).
 	SHOCKWAVE_STRUCT* wave;
 	SPRITESTRUCT* sprite;
 	GFXTLVERTEX* vtx;
@@ -2687,17 +3054,17 @@ void DrawShockwaves() {
 				offsets[8] = (rad * phd_sin(v + 0x2000)) >> W2V_SHIFT;
 				offsets[10] = (rad * phd_cos(v + 0x2000)) >> W2V_SHIFT;
 
-				XY[0] = (int32_t)p1.x;
-				XY[1] = (int32_t)p1.y;
-				Z[0] = (int32_t)p1.z;
+				XY[0] = (int32_t)floorf(p1.x);
+				XY[1] = (int32_t)floorf(p1.y);
+				Z[0] = (int32_t)floorf(p1.z);
 
-				XY[2] = (int32_t)p2.x;
-				XY[3] = (int32_t)p2.y;
-				Z[1] = (int32_t)p2.z;
+				XY[2] = (int32_t)floorf(p2.x);
+				XY[3] = (int32_t)floorf(p2.y);
+				Z[1] = (int32_t)floorf(p2.z);
 
-				XY[4] = (int32_t)p3.x;
-				XY[5] = (int32_t)p3.y;
-				Z[2] = (int32_t)p3.z;
+				XY[4] = (int32_t)floorf(p3.x);
+				XY[5] = (int32_t)floorf(p3.y);
+				Z[2] = (int32_t)floorf(p3.z);
 
 				XY += 6;
 				Z += 3;
@@ -2815,17 +3182,18 @@ void DrawTrainFloorStrip(int32_t x, int32_t z, TEXTURESTRUCT* tex, int32_t y_and
 			XY += 6;
 			Z += 3;
 
-			XY[0] = (int32_t)p1.x;
-			XY[1] = (int32_t)p1.y;
-			Z[0] = (int32_t)p1.z;
+			// the fixed sums >> 14 in the exe (0x48933A ... 0x489507 `sar reg,0xe`): down, not towards zero (log 1076)
+			XY[0] = (int32_t)floorf(p1.x);
+			XY[1] = (int32_t)floorf(p1.y);
+			Z[0] = (int32_t)floorf(p1.z);
 
-			XY[2] = (int32_t)p2.x;
-			XY[3] = (int32_t)p2.y;
-			Z[1] = (int32_t)p2.z;
+			XY[2] = (int32_t)floorf(p2.x);
+			XY[3] = (int32_t)floorf(p2.y);
+			Z[1] = (int32_t)floorf(p2.z);
 
-			XY[4] = (int32_t)p3.x;
-			XY[5] = (int32_t)p3.y;
-			Z[2] = (int32_t)p3.z;
+			XY[4] = (int32_t)floorf(p3.x);
+			XY[5] = (int32_t)floorf(p3.y);
+			Z[2] = (int32_t)floorf(p3.z);
 		}
 
 		offsets[0].x -= HALF_BLOCK_SIZE;
@@ -2877,6 +3245,8 @@ void DrawTrainFloorStrip(int32_t x, int32_t z, TEXTURESTRUCT* tex, int32_t y_and
 }
 
 void S_DrawSplashes() {	//	(also draws ripples and underwater blood (which is a ripple in disguise))
+	// The view coordinates below are the fixed sum >> 14 in tomb4 (0x4843xx ... `sar reg,0xe`): down, not towards
+	// zero - floorf; upstream's decompilation truncated, one unit off left of or above the view's axis (log 1075).
 	SPLASH_STRUCT* splash;
 	RIPPLE_STRUCT* ripple;
 	SPRITESTRUCT* sprite;
@@ -2924,9 +3294,9 @@ void S_DrawSplashes() {	//	(also draws ripples and underwater blood (which is a 
 				offsets[0] = (rads[j] * phd_sin(k)) >> (W2V_SHIFT - 1);
 				offsets[1] = yVals[j] >> 3;
 				offsets[2] = (rads[j] * phd_cos(k)) >> (W2V_SHIFT - 1);
-				*XY++ = int32_t(mMXPtr[M00] * offsets[0] + mMXPtr[M01] * offsets[1] + mMXPtr[M02] * offsets[2] + mMXPtr[M03]);
-				*XY++ = int32_t(mMXPtr[M10] * offsets[0] + mMXPtr[M11] * offsets[1] + mMXPtr[M12] * offsets[2] + mMXPtr[M13]);
-				*Z++ = int32_t(mMXPtr[M20] * offsets[0] + mMXPtr[M21] * offsets[1] + mMXPtr[M22] * offsets[2] + mMXPtr[M23]);
+				*XY++ = (int32_t)floorf(mMXPtr[M00] * offsets[0] + mMXPtr[M01] * offsets[1] + mMXPtr[M02] * offsets[2] + mMXPtr[M03]);
+				*XY++ = (int32_t)floorf(mMXPtr[M10] * offsets[0] + mMXPtr[M11] * offsets[1] + mMXPtr[M12] * offsets[2] + mMXPtr[M13]);
+				*Z++ = (int32_t)floorf(mMXPtr[M20] * offsets[0] + mMXPtr[M21] * offsets[1] + mMXPtr[M22] * offsets[2] + mMXPtr[M23]);
 				Z++;	//?
 			}
 		}
@@ -3036,33 +3406,33 @@ void S_DrawSplashes() {	//	(also draws ripples and underwater blood (which is a 
 		offsets[0] = -ripple->size;
 		offsets[1] = 0;
 		offsets[2] = -ripple->size;
-		*XY++ = int32_t(mMXPtr[M00] * offsets[0] + mMXPtr[M01] * offsets[1] + mMXPtr[M02] * offsets[2] + mMXPtr[M03]);
-		*XY++ = int32_t(mMXPtr[M10] * offsets[0] + mMXPtr[M11] * offsets[1] + mMXPtr[M12] * offsets[2] + mMXPtr[M13]);
-		*Z++ = int32_t(mMXPtr[M20] * offsets[0] + mMXPtr[M21] * offsets[1] + mMXPtr[M22] * offsets[2] + mMXPtr[M23]);
+		*XY++ = (int32_t)floorf(mMXPtr[M00] * offsets[0] + mMXPtr[M01] * offsets[1] + mMXPtr[M02] * offsets[2] + mMXPtr[M03]);
+		*XY++ = (int32_t)floorf(mMXPtr[M10] * offsets[0] + mMXPtr[M11] * offsets[1] + mMXPtr[M12] * offsets[2] + mMXPtr[M13]);
+		*Z++ = (int32_t)floorf(mMXPtr[M20] * offsets[0] + mMXPtr[M21] * offsets[1] + mMXPtr[M22] * offsets[2] + mMXPtr[M23]);
 		Z++;
 
 		offsets[0] = -ripple->size;
 		offsets[1] = 0;
 		offsets[2] = ripple->size;
-		*XY++ = int32_t(mMXPtr[M00] * offsets[0] + mMXPtr[M01] * offsets[1] + mMXPtr[M02] * offsets[2] + mMXPtr[M03]);
-		*XY++ = int32_t(mMXPtr[M10] * offsets[0] + mMXPtr[M11] * offsets[1] + mMXPtr[M12] * offsets[2] + mMXPtr[M13]);
-		*Z++ = int32_t(mMXPtr[M20] * offsets[0] + mMXPtr[M21] * offsets[1] + mMXPtr[M22] * offsets[2] + mMXPtr[M23]);
+		*XY++ = (int32_t)floorf(mMXPtr[M00] * offsets[0] + mMXPtr[M01] * offsets[1] + mMXPtr[M02] * offsets[2] + mMXPtr[M03]);
+		*XY++ = (int32_t)floorf(mMXPtr[M10] * offsets[0] + mMXPtr[M11] * offsets[1] + mMXPtr[M12] * offsets[2] + mMXPtr[M13]);
+		*Z++ = (int32_t)floorf(mMXPtr[M20] * offsets[0] + mMXPtr[M21] * offsets[1] + mMXPtr[M22] * offsets[2] + mMXPtr[M23]);
 		Z++;
 
 		offsets[0] = ripple->size;
 		offsets[1] = 0;
 		offsets[2] = ripple->size;
-		*XY++ = int32_t(mMXPtr[M00] * offsets[0] + mMXPtr[M01] * offsets[1] + mMXPtr[M02] * offsets[2] + mMXPtr[M03]);
-		*XY++ = int32_t(mMXPtr[M10] * offsets[0] + mMXPtr[M11] * offsets[1] + mMXPtr[M12] * offsets[2] + mMXPtr[M13]);
-		*Z++ = int32_t(mMXPtr[M20] * offsets[0] + mMXPtr[M21] * offsets[1] + mMXPtr[M22] * offsets[2] + mMXPtr[M23]);
+		*XY++ = (int32_t)floorf(mMXPtr[M00] * offsets[0] + mMXPtr[M01] * offsets[1] + mMXPtr[M02] * offsets[2] + mMXPtr[M03]);
+		*XY++ = (int32_t)floorf(mMXPtr[M10] * offsets[0] + mMXPtr[M11] * offsets[1] + mMXPtr[M12] * offsets[2] + mMXPtr[M13]);
+		*Z++ = (int32_t)floorf(mMXPtr[M20] * offsets[0] + mMXPtr[M21] * offsets[1] + mMXPtr[M22] * offsets[2] + mMXPtr[M23]);
 		Z++;
 
 		offsets[0] = ripple->size;
 		offsets[1] = 0;
 		offsets[2] = -ripple->size;
-		*XY++ = int32_t(mMXPtr[M00] * offsets[0] + mMXPtr[M01] * offsets[1] + mMXPtr[M02] * offsets[2] + mMXPtr[M03]);
-		*XY++ = int32_t(mMXPtr[M10] * offsets[0] + mMXPtr[M11] * offsets[1] + mMXPtr[M12] * offsets[2] + mMXPtr[M13]);
-		*Z++ = int32_t(mMXPtr[M20] * offsets[0] + mMXPtr[M21] * offsets[1] + mMXPtr[M22] * offsets[2] + mMXPtr[M23]);
+		*XY++ = (int32_t)floorf(mMXPtr[M00] * offsets[0] + mMXPtr[M01] * offsets[1] + mMXPtr[M02] * offsets[2] + mMXPtr[M03]);
+		*XY++ = (int32_t)floorf(mMXPtr[M10] * offsets[0] + mMXPtr[M11] * offsets[1] + mMXPtr[M12] * offsets[2] + mMXPtr[M13]);
+		*Z++ = (int32_t)floorf(mMXPtr[M20] * offsets[0] + mMXPtr[M21] * offsets[1] + mMXPtr[M22] * offsets[2] + mMXPtr[M23]);
 		Z++;
 
 		phd_PopMatrix();
@@ -3239,7 +3609,7 @@ void S_DrawFireSparks(int32_t size, int32_t life) {
 	int32_t* offsets;
 	float perspz;
 	uint32_t r, g, b, col;
-	int32_t newSize, s, c, sx1, cx1, sx2, cx2;
+	int32_t newSize, negSize, s, c, sx1, cx1, sx2, cx2;
 	int32_t dx, dy, dz, x1, y1, x2, y2, x3, y3, x4, y4;
 	int16_t ang;
 
@@ -3273,7 +3643,7 @@ void S_DrawFireSparks(int32_t size, int32_t life) {
 		Z[0] = (int32_t)pos.z;
 
 
-		if (Z[0] <= 0 || Z[0] >= 0x5000)
+		if (Z[0] <= 100 || Z[0] >= 0x5000)	// nearer than 100: not drawn (tomb4 `cmp reg,0x64`, log 1075)
 			continue;
 
 		newSize = (((phd_persp * sptr->Size) << 2) / Z[0]) >> (2 - size);
@@ -3283,6 +3653,7 @@ void S_DrawFireSparks(int32_t size, int32_t life) {
 		else if (newSize < 4)
 			newSize = 4;
 
+		negSize = (-newSize) >> 1;	// the negative half as tomb4 (0x484DF5 `neg; sar 1` of the whole size), log 1075
 		newSize >>= 1;
 
 		if (XY[0] + newSize < phd_winxmin || XY[0] - newSize >= phd_winxmax || XY[1] + newSize < phd_winymin || XY[1] - newSize >= phd_winymax)
@@ -3292,8 +3663,8 @@ void S_DrawFireSparks(int32_t size, int32_t life) {
 			ang = sptr->RotAng << 1;
 			s = rcossin_tbl[ang];
 			c = rcossin_tbl[ang + 1];
-			sx1 = (-newSize * s) >> (W2V_SHIFT - 2);
-			cx1 = (-newSize * c) >> (W2V_SHIFT - 2);
+			sx1 = (negSize * s) >> (W2V_SHIFT - 2);
+			cx1 = (negSize * c) >> (W2V_SHIFT - 2);
 			sx2 = (newSize * s) >> (W2V_SHIFT - 2);
 			cx2 = (newSize * c) >> (W2V_SHIFT - 2);
 			x1 = XY[0] + (sx1 - cx1);
@@ -3329,6 +3700,12 @@ void S_DrawFireSparks(int32_t size, int32_t life) {
 		g = (g * life) >> 8;
 		b = (b * life) >> 8;
 		col = RGBA(r, g, b, 0xFF);
+		tex.drawtype = 2;
+
+		if (sptr->Flags & 1 && NGFlepExePatches()->fire_smoke_dark) {   // 0x484F92 -> 0x84D9AE (log 1323)
+			tex.drawtype = 5;
+			col = ((col << 2) | 0xFF000000) & 0xFFFCFCFC;
+		}
 
 		v[0].color = col;
 		v[1].color = col;
@@ -3338,7 +3715,6 @@ void S_DrawFireSparks(int32_t size, int32_t life) {
 		v[1].specular = 0xFF000000;
 		v[2].specular = 0xFF000000;
 		v[3].specular = 0xFF000000;
-		tex.drawtype = 2;
 		tex.flag = 0;
 		tex.tpage = sprite->tpage;
 		tex.u1 = sprite->x1;
@@ -3449,7 +3825,7 @@ void DrawRope(ROPE_STRUCT* rope) {
 			v[1].specular = spec << 24;
 			v[2].specular = spec << 24;
 			v[3].specular = spec << 24;
-			sprite = &spriteinfo[objects[T4PlusGetDefaultSpritesSlotID()].mesh_index + 16];
+			sprite = &spriteinfo[objects[T4PlusGetDefaultSpritesSlotID()].mesh_index + (rope >= RopeList && rope < RopeList + 16 ? trep_extras.rope_sprite[rope - RopeList] : 16)];   // eSSe's (log 1300)
 			tex.drawtype = 1;
 			tex.flag = 0;
 			tex.tpage = sprite->tpage;
@@ -3520,7 +3896,7 @@ void DrawBlood() {
 		XY[1] = int32_t(pos.y * perspz + f_centery);
 		Z[0] = (int32_t)pos.z;
 
-		if (Z[0] <= 0 || Z[0] >= 0x5000)
+		if (Z[0] <= 100 || Z[0] >= 0x5000)	// nearer than 100: not drawn (tomb4 `cmp reg,0x64`, log 1075)
 			continue;
 
 		size = ((phd_persp * bptr->Size) << 1) / Z[0];
@@ -3586,7 +3962,7 @@ void S_DrawSmokeSparks() {
 	int32_t* Z;
 	int32_t* offsets;
 	float perspz;
-	int32_t is_mirror, size, col, s, c, ss, cs, sm, cm;
+	int32_t is_mirror, size, negsize, col, s, c, ss, cs, sm, cm;
 	int32_t dx, dy, dz, x1, y1, x2, y2, x3, y3, x4, y4;
 	int16_t ang;
 
@@ -3636,7 +4012,7 @@ void S_DrawSmokeSparks() {
 		XY[1] = int32_t(pos.y * perspz + f_centery);
 		Z[0] = (int32_t)pos.z;
 
-		if (Z[0] <= 0 || Z[0] >= 0x5000) {
+		if (Z[0] <= 100 || Z[0] >= 0x5000) {	// nearer than 100: not drawn (tomb4 0x4851CF `cmp esi,0x64`, log 1075)
 			if (!is_mirror)
 				sptr++;
 
@@ -3650,6 +4026,7 @@ void S_DrawSmokeSparks() {
 		else if (size < 4)
 			size = 4;
 
+		negsize = (-size) >> 1;	// the negative half as tomb4 (0x48529E `neg; sar 1` of the whole size), log 1075
 		size >>= 1;
 
 		if (XY[0] + size < phd_winxmin || XY[0] - size >= phd_winxmax || XY[1] + size < phd_winymin || XY[1] - size >= phd_winymax) {
@@ -3665,8 +4042,8 @@ void S_DrawSmokeSparks() {
 			c = rcossin_tbl[ang + 1];
 			ss = (s * size) >> (W2V_SHIFT - 2);
 			cs = (c * size) >> (W2V_SHIFT - 2);
-			sm = (s * -size) >> (W2V_SHIFT - 2);
-			cm = (c * -size) >> (W2V_SHIFT - 2);
+			sm = (s * negsize) >> (W2V_SHIFT - 2);
+			cm = (c * negsize) >> (W2V_SHIFT - 2);
 
 			x1 = sm + XY[0] - cm;
 			y1 = sm + XY[1] + cm;
@@ -3739,7 +4116,7 @@ void DoUwEffect() {
 	for (int32_t i = 0; i < 256; i++) {
 		p = &uwdust[i];
 
-		if (!p->pos.x && num_alive < 16) {
+		if (!p->pos.x && num_alive < NGFlepExePatches()->uw_dust_amount) {   // 16; Customizer constants (log 745)
 			num_alive++;
 			rad = GetRandomDraw() & 0xFFF;
 			ang = GetRandomDraw() & 0x1FFE;
@@ -3755,7 +4132,7 @@ void DoUwEffect() {
 				continue;
 			}
 
-			p->life = (GetRandomDraw() & 7) + 16;
+			p->life = (GetRandomDraw() & 7) + NGFlepExePatches()->uw_dust_life;
 			p->xvel = GetRandomDraw() & 3;
 
 			if (p->xvel == 2)
@@ -3824,13 +4201,15 @@ void DoUwEffect() {
 
 		if (size < 1)
 			size = 6;
-		else if (size > 12)
-			size = 12;
+		else if (size > NGFlepExePatches()->uw_dust_max_size)
+			size = NGFlepExePatches()->uw_dust_max_size;
 
 		size = (0x5556 * size) >> 16;
 
+		// The window's width / 512 in integers, as tomb4 (0x48893E..0x488960: cdq, sar 9, fild, fimul): 1 at
+		// 800 wide, 3 at 1920; upstream's decompilation divided by 512.0F (log 1075).
 		if (phd_winwidth > 512)
-			size = int32_t(float(phd_winwidth / 512.0F) * (float)size);
+			size = int32_t(float(phd_winwidth / 512) * (float)size);
 
 		if ((p->yvel & 7) == 7) {
 			if (p->life > 18)
@@ -3865,6 +4244,8 @@ void DoUwEffect() {
 }
 
 void DrawLightning() {
+	// The view coordinates below are the fixed sum >> 14 in tomb4 (0x48B8F0 ... `sar reg,0xe`): down, not towards
+	// zero - floorf; upstream's decompilation truncated, one unit off left of or above the view's axis (log 1075).
 	LIGHTNING_STRUCT* pL;
 	SPRITESTRUCT* sprite;
 	PHD_VECTOR* vec;
@@ -3922,17 +4303,17 @@ void DrawLightning() {
 			p3.y = offsets[2].x * mMXPtr[M10] + offsets[2].y * mMXPtr[M11] + offsets[2].z * mMXPtr[M12] + mMXPtr[M13];
 			p3.z = offsets[2].x * mMXPtr[M20] + offsets[2].y * mMXPtr[M21] + offsets[2].z * mMXPtr[M22] + mMXPtr[M23];
 
-			XY[0] = (int32_t)p1.x;
-			XY[1] = (int32_t)p1.y;
-			Z[0] = (int32_t)p1.z;
+			XY[0] = (int32_t)floorf(p1.x);
+			XY[1] = (int32_t)floorf(p1.y);
+			Z[0] = (int32_t)floorf(p1.z);
 
-			XY[2] = (int32_t)p2.x;
-			XY[3] = (int32_t)p2.y;
-			Z[1] = (int32_t)p2.z;
+			XY[2] = (int32_t)floorf(p2.x);
+			XY[3] = (int32_t)floorf(p2.y);
+			Z[1] = (int32_t)floorf(p2.z);
 
-			XY[4] = (int32_t)p3.x;
-			XY[5] = (int32_t)p3.y;
-			Z[2] = (int32_t)p3.z;
+			XY[4] = (int32_t)floorf(p3.x);
+			XY[5] = (int32_t)floorf(p3.y);
+			Z[2] = (int32_t)floorf(p3.z);
 
 			offsets += 3;
 			XY += 6;

@@ -5,6 +5,8 @@
 #include "../game/control.h"
 #include "function_stubs.h"
 #include "../game/lara.h"
+#include "../game/trng/trng_flep_patches.h"
+#include "../game/trng/trng_automaticfov.h"
 
 float one = 33554432.0F;
 float mone = 2048.0F;
@@ -240,6 +242,8 @@ static void mTranslateAbs(int32_t x, int32_t y, int32_t z) {
 	mMXPtr[M23] = fx * mMXPtr[M20] + fy * mMXPtr[M21] + fz * mMXPtr[M22];
 }
 
+static void mScaleCurrentMatrix(PHD_VECTOR* vec);
+
 static void mGenerateW2V(PHD_3DPOS* viewPos) {
 	PHD_VECTOR scalar;
 	float sx, cx, sy, cy, sz, cz;
@@ -273,11 +277,19 @@ static void mGenerateW2V(PHD_3DPOS* viewPos) {
 	mMXPtr[M21] = mW2V[M21];
 	mMXPtr[M22] = mW2V[M22];
 
-	if (lara.dpoisoned != lara.poisoned) {
-		lara.poisoned += (lara.dpoisoned - lara.poisoned) >> 4;
+	// Lara's poison is stepped towards its target ONCE a frame, in phd_GenerateW2V
+	// below, which builds this float matrix after its own step - as the exe's
+	// 0x48DA40 does (the one access, 0x48DBC1..0x48DBEC; its float routine
+	// never reads the poison). This routine stepped it a second time, so every
+	// poison built up and died down twice as fast (log 882, fixed in 906).
+	// T4P_DEBUG_POISON_DOUBLE_STEP=1 brings the second step back for an A/B.
+	if (T4P_GETENV("T4P_DEBUG_POISON_DOUBLE_STEP")) {
+		if (lara.dpoisoned != lara.poisoned) {
+			lara.poisoned += (lara.dpoisoned - lara.poisoned) >> 4;
 
-		if (abs(lara.dpoisoned - lara.poisoned) < 16) {
-			lara.poisoned = lara.dpoisoned;
+			if (abs(lara.dpoisoned - lara.poisoned) < 16) {
+				lara.poisoned = lara.dpoisoned;
+			}
 		}
 	}
 
@@ -290,7 +302,13 @@ static void mGenerateW2V(PHD_3DPOS* viewPos) {
 			scalar.x = (scalar.x >> 12) + 0x4000;
 			scalar.y = (scalar.y >> 12) + 0x4000;
 			scalar.z = (scalar.z >> 12) + 0x4000;
-			ScaleCurrentMatrix(&scalar);
+			// The FLOAT matrix only: phd_GenerateW2V, which calls this, has already scaled
+			// the integer stack once, as the exe's 0x48DA40 does (0x48DCE7, its one call).
+			// ScaleCurrentMatrix here scaled it a second time, so the rope's points
+			// (ProjectRopePoints) and the particle plugin's depth test, which read the
+			// integer camera, wobbled with the square of the poison's scale (log 1085).
+			if (!NGFlepExePatches()->no_poison_wobble)   // FLEP "Remove poison screen effect" (log 742)
+				mScaleCurrentMatrix(&scalar);
 		}
 	}
 
@@ -325,6 +343,41 @@ static void mGenerateW2V(PHD_3DPOS* viewPos) {
 	D3DInvCameraMatrix._42 = D3DMW2VMatrix._24;
 	D3DInvCameraMatrix._43 = D3DMW2VMatrix._34;
 	D3DInvCameraMatrix._44 = D3DMW2VMatrix._44;
+
+	// The meshes are built on the stack's first matrix, mMXPtr here - with Lara's poison
+	// a scaled one (all three rows), where mW2V and so D3DInvCameraMatrix keep rows 0
+	// and 2 unscaled (as the exe's w2v_matrix, 0x753C30, which its lights are placed
+	// with). Its inverse carries a mesh's place in camera space back into the level
+	// (ResetLighting, log 1084); a transpose would not.
+	const float* w = mMXPtr;
+	const float c00 = w[M11] * w[M22] - w[M12] * w[M21], c01 = w[M12] * w[M20] - w[M10] * w[M22], c02 = w[M10] * w[M21] - w[M11] * w[M20];
+	const float det = w[M00] * c00 + w[M01] * c01 + w[M02] * c02;
+
+	if (fabsf(det) > 1e-12F) {
+		const float d = 1.0F / det;
+
+		mW2VStackInverse[0][0] = c00 * d;
+		mW2VStackInverse[0][1] = (w[M02] * w[M21] - w[M01] * w[M22]) * d;
+		mW2VStackInverse[0][2] = (w[M01] * w[M12] - w[M02] * w[M11]) * d;
+		mW2VStackInverse[1][0] = c01 * d;
+		mW2VStackInverse[1][1] = (w[M00] * w[M22] - w[M02] * w[M20]) * d;
+		mW2VStackInverse[1][2] = (w[M02] * w[M10] - w[M00] * w[M12]) * d;
+		mW2VStackInverse[2][0] = c02 * d;
+		mW2VStackInverse[2][1] = (w[M01] * w[M20] - w[M00] * w[M21]) * d;
+		mW2VStackInverse[2][2] = (w[M00] * w[M11] - w[M01] * w[M10]) * d;
+	} else {
+		for (int32_t i = 0; i < 3; i++)
+			for (int32_t j = 0; j < 3; j++)
+				mW2VStackInverse[i][j] = w[4 * j + i];   // (the transpose: no camera is singular)
+	}
+
+	// (log 1088) The same 3 x 3 forward, and mW2V's: a light is placed for a mesh's lighting with them (ResetLighting).
+	for (int32_t i = 0; i < 3; i++) {
+		for (int32_t j = 0; j < 3; j++) {
+			mW2VStack[i][j] = w[4 * i + j];
+			mW2VRot[i][j] = mW2V[4 * i + j];
+		}
+	}
 }
 
 static void mScaleCurrentMatrix(PHD_VECTOR* vec) {
@@ -694,24 +747,96 @@ uint32_t mGetAngle(int32_t x, int32_t z, int32_t x1, int32_t z1) {
 	return -angle & 0xFFFF;
 }
 
-void AlterFOV(int16_t fov) {
-	if (fov == 0) {
-		return;
+// The fov_width AlterFOV divides by - the width of the window the FOV angle is
+// measured across.
+//
+// Tomb4Plus deviation from the shipped tomb4.exe, kept because it is what makes
+// widescreen "hor+" instead of cropping the vertical view: the real AlterFOV
+// (0x48D660) divides by the global at 0x753C60, and the only writer of that
+// global (0x48D8A0, the window setup) stores the WINDOW WIDTH - so the original
+// treats its FOV as the horizontal angle across the ACTUAL window, and at 16:9
+// renders 4/3 more zoomed-in than we do. T4P_DEBUG_VANILLA_FOV_WIDTH=1 restores
+// the shipped behaviour for A/B.
+//
+// A level can ask for the width-based rule itself: Plugin_AutomaticFov's flipeffect 4, in a game whose exe has FLEP's
+// "TR2Main widescreen" (NGAutomaticFovAlterByWidth, log 1264).
+static bool AlterFOVVanillaWidth(void) {
+	static const int32_t vanilla = T4P_GETENV("T4P_DEBUG_VANILLA_FOV_WIDTH") ? 1 : 0;
+	return vanilla != 0;
+}
+
+static int32_t AlterFOVWidth(void) {
+	if (AlterFOVVanillaWidth() || NGAutomaticFovAlterByWidth()) {
+		return phd_winwidth;
+	}
+	return phd_winheight * 320 / 240;
+}
+
+static void AlterFOVSetPerspective(int16_t half_fov, int32_t fov_width) {
+	LfAspectCorrection = 1.0F; // must always be 1.0 for unstretched view
+	phd_persp = (fov_width / 2) * phd_cos(half_fov) / phd_sin(half_fov);
+
+	// "The camera looks closer than the reference" is a projection question,
+	// and until 2026-08-30 nothing in the log answered it: the FOV convention
+	// above is switchable at runtime, and a screenshot cannot tell you which
+	// one produced it (the two differ by exactly 4/3 - the whole view scales,
+	// and nothing else moves). Report the projection whenever it changes, and
+	// say loudly when the non-default convention is in force.
+	{
+		static int32_t last_reported = -1;
+		if (phd_persp != last_reported) {
+			last_reported = phd_persp;
+			const double deg = (half_fov * 2) * 360.0 / 65536.0;   // the angle actually applied, not CurrentFov (which AlterFOVVanillaHorizontal rewrites afterwards)
+			const double hfov = 2.0 * atan((phd_winwidth / 2.0) / (double)phd_persp) * 180.0 / M_PI;
+			const double vfov = 2.0 * atan((phd_winheight / 2.0) / (double)phd_persp) * 180.0 / M_PI;
+			Log(2, "AlterFOV: %.1f deg, window %dx%d, fov_width %d (%s), persp %d -> %.1f x %.1f deg on screen",
+			    deg, phd_winwidth, phd_winheight, fov_width,
+			    (fov_width == phd_winwidth) ? "VANILLA width-based" : "height-based hor+ (default)",
+			    phd_persp, hfov, vfov);
+			if (AlterFOVVanillaWidth() && phd_winwidth * 240 != phd_winheight * 320) {
+				Log(0, "AlterFOV: T4P_DEBUG_VANILLA_FOV_WIDTH is set - the view is %.2fx more zoomed than the default convention. This is a DIAGNOSTIC, not the shipped behaviour.",
+				    (phd_winwidth * 240.0) / (phd_winheight * 320.0));
+			}
+		}
 	}
 
-	int32_t fov_width;
-
-	CurrentFov = fov;
-	fov /= 2;
-	fov_width = phd_winheight * 320 / 240;
-	LfAspectCorrection = 1.0F; // must always be 1.0 for unstretched view
-	phd_persp = (fov_width / 2) * phd_cos(fov) / phd_sin(fov);
 	f_persp = (float)phd_persp;
 	f_oneopersp = one / f_persp;
 	f_perspoznear = f_persp / f_znear;
 	f_mpersp = f_persp;
 	f_moneopersp = mone / f_persp;
 	f_mperspoznear = f_persp / f_mznear;
+}
+
+void AlterFOV(int16_t fov) {
+	if (fov == 0) {
+		return;
+	}
+
+	CurrentFov = fov;
+	AlterFOVSetPerspective(int16_t(fov / 2), AlterFOVWidth());
+}
+
+// Set the projection from a FOV expressed the way the SHIPPED tomb4.exe reads
+// it - the horizontal angle across the actual window - regardless of which
+// convention AlterFOV is using. TRNG plugins that compute their own widescreen
+// FOV (Plugin_AutomaticFov, Plugin_ClassicInventory) are written against the
+// real exe's width-based AlterFOV, so their angle already contains the
+// widescreen correction. Feeding it to our height-based AlterFOV would apply
+// that correction twice: Plugin_AutomaticFov's 16:9 value renders 114 x 82
+// degrees that way, against the 98 x 66 it produces in the original.
+//
+// CurrentFov is then stored as the equivalent angle IN THE ACTIVE CONVENTION,
+// so the save/restore round trips that other code does through AlterFOV
+// (the binoculars, Von Croy's scripted FOV, the inventory ring) reproduce this
+// same projection rather than a re-corrected one.
+void AlterFOVVanillaHorizontal(int16_t fov) {
+	if (fov == 0 || phd_winwidth <= 0 || phd_winheight <= 0) {
+		return;
+	}
+
+	AlterFOVSetPerspective(int16_t(fov / 2), phd_winwidth);
+	CurrentFov = (int16_t)(2 * phd_atan(phd_persp, AlterFOVWidth() / 2));
 }
 
 int32_t phd_atan(int32_t x, int32_t y) {
@@ -878,6 +1003,9 @@ void phd_GenerateW2V(PHD_3DPOS* viewPos) {
 		}
 	}
 
+	if (T4P_GETENV("T4P_DEBUG_POISON_TRACE") && (lara.poisoned || lara.dpoisoned))
+		fprintf(stderr, "POISON: gc=%u poisoned=%d dpoisoned=%d\n", (uint32_t)GlobalCounter, lara.poisoned, lara.dpoisoned);
+
 	if (lara.poisoned >= 256) {
 		scalar.x = (lara.poisoned - 256) * ((phd_sin(XSoff1) + phd_sin(XSoff2)) >> 2);
 		scalar.y = (lara.poisoned - 256) * ((phd_sin(YSoff1) + phd_sin(YSoff2)) >> 2);
@@ -887,7 +1015,8 @@ void phd_GenerateW2V(PHD_3DPOS* viewPos) {
 			scalar.x = (scalar.x >> 12) + 0x4000;
 			scalar.y = (scalar.y >> 12) + 0x4000;
 			scalar.z = (scalar.z >> 12) + 0x4000;
-			ScaleCurrentMatrix(&scalar);
+			if (!NGFlepExePatches()->no_poison_wobble)   // FLEP "Remove poison screen effect" (log 742)
+				ScaleCurrentMatrix(&scalar);
 		}
 	}
 

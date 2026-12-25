@@ -11,6 +11,7 @@
 #include "../../lara.h"
 #include "../../gameflow.h"
 #include "../../../tomb4/mod_config.h"
+#include "../../trng/trng_script_parser.h"
 
 static BITE_INFO sphinx_bite = { 0, 0, 0, 6 };
 
@@ -57,7 +58,8 @@ void SphinxControl(int16_t item_number) {
 			mesh = &r->mesh[i];
 
 			MOD_LEVEL_STATIC_INFO* static_info = &get_game_mod_level_statics_info(gfCurrentLevel)->static_info[mesh->static_number];
-			if (mesh->z >> WALL_SHIFT == z >> WALL_SHIFT && mesh->x >> WALL_SHIFT == x >> WALL_SHIFT && static_info->creatures_can_shatter) {
+			if (mesh->z >> WALL_SHIFT == z >> WALL_SHIFT && mesh->x >> WALL_SHIFT == x >> WALL_SHIFT && static_info->creatures_can_shatter &&
+			        NGShatterAllowsCreature(mesh, SPHINX)) {
 				ShatterObject(0, mesh, -64, item->room_number, 0);
 				if (static_info->shatter_sound_id >= 0) {
 					SoundEffect(static_info->shatter_sound_id, &item->pos, SFX_DEFAULT);

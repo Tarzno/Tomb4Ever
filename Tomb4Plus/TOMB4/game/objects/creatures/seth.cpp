@@ -101,7 +101,7 @@ void TriggerSethSparks(int32_t x, int32_t y, int32_t z, int16_t xv, int16_t yv, 
 	int32_t dx, dz;
 
 	dx = lara_item->pos.x_pos - x;
-	dz = lara_item->pos.x_pos - z;
+	dz = lara_item->pos.z_pos - z;   // (the decomp: her X, so that the sparks of his charge mostly stayed away; 0x40FFC1, log 1054)
 
 	if (dx < -0x4000 || dx > 0x4000 || dz < -0x4000 || dz > 0x4000)
 		return;
@@ -178,9 +178,10 @@ void TriggerSethFlame(int16_t item_number, uint8_t NodeNumber, int16_t size) {
 	sptr->FxObj = (uint8_t)item_number;
 	sptr->NodeNumber = NodeNumber;
 	sptr->Scalar = 2;
-	sptr->Size = uint8_t((GetRandomControl() & 0xF) + size);
+	dx = (GetRandomControl() & 0xF) + size;   // (dSize from the whole number: 0x410219)
+	sptr->Size = (uint8_t)dx;
 	sptr->sSize = sptr->Size;
-	sptr->dSize = sptr->Size >> 4;
+	sptr->dSize = uint8_t(dx >> 4);
 }
 
 void DoSethEffects(int16_t item_number) {
@@ -371,7 +372,7 @@ void InitialiseSeth(int16_t item_number) {
 	item = &items[item_number];
 	InitialiseCreature(item_number);
 	item->anim_number = objects[SETHA].anim_index + 4;
-	item->frame_number = item->anim_number;
+	item->frame_number = anims[item->anim_number].frame_base;   // exe 0x410AFA; was `= item->anim_number`
 	item->current_anim_state = 12;
 	item->goal_anim_state = 12;
 }
@@ -401,7 +402,19 @@ void SethControl(int16_t item_number) {
 	y = item->pos.y_pos;
 	z = item->pos.z_pos;
 	floor = GetFloor(x, y, z, &room_number);
-	c = GetHeight(floor, x, y, z);
+	// GetCEILING, not GetHeight. `c` is the only ceiling query in this routine -
+	// every other one here (nearheight/midheight/farheight/h) really is a floor -
+	// and it exists for exactly one test further down:
+	//
+	//     c != NO_HEIGHT && c < y - ((BLOCK_SIZE * 2) - CLICK_SIZE) && ...
+	//         -> goal_anim_state = 12   (rise into the air and shoot from above)
+	//
+	// i.e. "is there most of two blocks of headroom above me?". Asking GetHeight
+	// returns the FLOOR under his own feet, which for a grounded creature is his
+	// own y, so `c < y - 1792` was false forever and Seth could never take off.
+	// Movement At The Monastery's boss is supposed to fly up and fire bolts from
+	// above the moment Lara steps onto the lake; he just stood there instead.
+	c = GetCeiling(floor, x, y, z);
 
 	x = item->pos.x_pos + Xoffset;
 	y = item->pos.y_pos;
@@ -427,12 +440,24 @@ void SethControl(int16_t item_number) {
 	z = item->pos.z_pos - Zoffset;
 	floor = GetFloor(x, y, z, &room_number);
 	h = GetHeight(floor, x, y, z);
-	CreatureAIInfo(item, &info);
 
-	if (item->hit_points <= 0)
+	// T4P_DEBUG_CREATURE also reports Seth's own geometry queries, because the
+	// one branch that lets him take off is gated on them: he rises (goal state
+	// 12) only with `c < y - 1792` of headroom and `h > y - 1024` of floor.
+	if (T4P_GETENV("T4P_DEBUG_CREATURE") && !(GlobalCounter % 15)) {
+		fprintf(stderr, "SETH: gc=%u item=%d y=%d ceiling=%d (headroom %d, need >1792) floor=%d\n",
+		        (uint32_t)GlobalCounter, (int32_t)item_number, y, c, (c == NO_HEIGHT) ? -1 : (y - c), h);
+		fflush(stderr);
+	}
+
+	// The exe asks CreatureAIInfo once, when his enemy is known, and follows an AI object
+	// only with AMBUSH alone set (0x410CEC) - the decomp asked twice, and for any AI bit
+	// (log 1054). Dead, its `info` is never filled; the hit test below reads it.
+	if (item->hit_points <= 0) {
 		item->hit_points = 0;
-	else {
-		if (item->ai_bits)
+		CreatureAIInfo(item, &info);
+	} else {
+		if (item->ai_bits == AMBUSH)
 			GetAITarget(seth);
 		else
 			seth->enemy = lara_item;
@@ -472,11 +497,10 @@ void SethControl(int16_t item_number) {
 						item->goal_anim_state = 2;
 
 					item->pos.y_pos += 1536;
-				} else if (info.distance < 0x900000 && info.angle < 0x1800 && info.angle > -0x1800 && info.bite) {
-					if (Targetable(item, &info))
-						item->goal_anim_state = 4;
-					else
-						item->goal_anim_state = 2;
+				// Not targetable is no end of it: the tests below follow (0x410F3C..0x410F9C; the
+				// decomp walked - log 1054).
+				} else if (info.distance < 0x900000 && info.angle < 0x1800 && info.angle > -0x1800 && info.bite && Targetable(item, &info)) {
+					item->goal_anim_state = 4;
 				} else if (info.distance < 0x1000000 && info.angle < 0x2000 && info.angle > -0x2000 && h != NO_HEIGHT && h >= y - 256 && Targetable(item, &info)) {
 					item->item_flags[0] = 0;
 					item->goal_anim_state = 13;

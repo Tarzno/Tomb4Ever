@@ -16,7 +16,13 @@ const char* controller_name = nullptr;
 SDL_GameControllerType controller_type = SDL_CONTROLLER_TYPE_UNKNOWN;
 
 const Uint8 *SDLReadKeyboard(const Uint8* KeyMap) {
+#ifndef __APPLE__
+	// On macOS, Cocoa events may only be pumped from the main thread
+	// (SDLProcessEvents in winmain.cpp already does), and pumping here from
+	// the GameMain thread throws an NSException. SDL_GetKeyboardState works
+	// without pumping as long as the main thread keeps processing events.
 	SDL_PumpEvents();
+#endif
 
 	const Uint8* sdl_keymap = SDL_GetKeyboardState(&keymap_count);
 

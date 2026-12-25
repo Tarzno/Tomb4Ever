@@ -7,6 +7,7 @@
 #include "control.h"
 #include "../specific/file.h"
 #include "../specific/platform.h"
+#include "../specific/function_stubs.h"
 
 SPHERE Slist[34];
 int8_t GotLaraSpheres;
@@ -26,6 +27,10 @@ int32_t GetSpheres(ITEM_INFO* item, SPHERE* ptr, int32_t WorldSpace) {
 
 	if (!item)
 		return 0;
+
+	// put back below whatever the skeleton's PUSH / POP bones add up to (log 1048)
+	int32_t* const saved_mxptr = phd_mxptr;
+	float* const saved_mMXPtr = mMXPtr;
 
 	if (WorldSpace & 1) {
 		x = item->pos.x_pos;
@@ -106,7 +111,8 @@ int32_t GetSpheres(ITEM_INFO* item, SPHERE* ptr, int32_t WorldSpace) {
 		meshpp += 2;
 	}
 
-	phd_PopMatrix();
+	phd_mxptr = saved_mxptr;
+	mMXPtr = saved_mMXPtr;
 	return obj->nmeshes;
 }
 
@@ -171,6 +177,8 @@ void InitInterpolate2(int32_t frac, int32_t rate) {
 	IM_rate = rate;
 	mIMptr = &mIMstack[384];
 	memcpy(mIMptr, mMXPtr, 48);
+	iIMptr = &iIMstack[384];          // the exe's 0x45F450: IMptr = 0x7FD800, its stack's 33rd matrix (log 1096)
+	memcpy(iIMptr, phd_mxptr, 48);
 }
 
 void GetJointAbsPosition(ITEM_INFO* item, PHD_VECTOR* pos, int32_t joint) {
@@ -187,6 +195,11 @@ void GetJointAbsPosition(ITEM_INFO* item, PHD_VECTOR* pos, int32_t joint) {
 
 	// T4Plus: Animation safety check
 	if (item->anim_number < 0 || item->anim_number >= num_anims) {
+		// Name everything (log 647): a fatal line that names nothing costs an investigation.
+		Log(0, "GetJointAbsPosition: invalid animation data! item=%d obj=%d anim=%d frame=%d state=%d num_anims=%d lara.vehicle=%d lara_anim=%d lara_state=%d",
+		    (int32_t)(item - items), (int32_t)item->object_number, (int32_t)item->anim_number, (int32_t)item->frame_number,
+		    (int32_t)item->current_anim_state, (int32_t)num_anims, (int32_t)lara.vehicle, (int32_t)lara_item->anim_number,
+		    (int32_t)lara_item->current_anim_state);
 		platform_fatal_error("GetJointAbsPosition: invalid animation data!");
 		return;
 	}
@@ -196,8 +209,12 @@ void GetJointAbsPosition(ITEM_INFO* item, PHD_VECTOR* pos, int32_t joint) {
 	iMx = phd_mxptr;
 	obj = &objects[item->object_number];
 
-	// T4Plus: fix joint overflow bug.
-	if (joint >= obj->nmeshes) {
+	// T4Plus: a joint past the object's own meshes. The exe (0x45F160) has no
+	// check and walks on into the NEXT object's bones, which still lands near
+	// the item - TRNG's action 82 E3 runs the harpy's DoHarpyEffects (joints 2
+	// and 4) on a one-mesh Easter egg and relies on it (log 692). Walk on while
+	// the reads stay inside bones[]; only past its end is the origin returned.
+	if (joint >= obj->nmeshes && obj->bone_index + 4 * joint > num_bones) {
 		pos->x = 0;
 		pos->y = 0;
 		pos->z = 0;

@@ -156,6 +156,26 @@ extern void InputShutdown();
 
 extern bool IsKeyPressed(int32_t t4p_key);
 
+// Typed text (TRNG's InputBox, log 1212). The frame's key state loses a key pressed and let go
+// within one frame, and the order of two pressed in the same one, so the key-down events are
+// queued as they arrive, with the character the player's own keyboard layout gives the key.
+// Only while NGInputBoxOwnsKeyboard(); a held key's repeats are left out, as TRNG takes none.
+struct TypedKey {
+	int32_t scancode;   // SDL_Scancode, the key's place
+	int32_t keycode;    // SDL_Keycode, what is printed on it
+	bool shift;
+	bool caps_lock;
+};
+extern void InputNoteKeyDown(int32_t scancode, int32_t keycode, uint16_t modifiers);   // the event loop's thread
+extern bool InputTakeTypedKey(TypedKey *out);
+extern void InputClearTypedKeys();
+// The keyboard itself, whoever it belongs to at the moment (and T4P_DEBUG_INPUT's DIK_ keys).
+extern bool InputRawKeyDown(int32_t t4p_key);
+extern bool InputAnyRawKeyDown();
+// One key the T4P_DEBUG_KEYPAD_TYPE auto-typer pretends is held this frame
+// (behind the stolen-keyboard gate, so debug input takes the real key path).
+extern int32_t t4p_debug_fake_key;
+
 enum InputAction {
 	INPUT_ACTION_FORWARD = 0,
 	INPUT_ACTION_BACK,
@@ -195,7 +215,14 @@ extern int16_t keyboard_layout[INPUT_LAYOUT_COUNT][INPUT_ACTION_COUNT];
 extern int32_t conflict[INPUT_ACTION_COUNT];
 extern int32_t input;
 extern int32_t linput;
+
+// The Escape key itself (a pad: the button that closes a menu), whatever else reads the keyboard.
+bool InputEscapeDown();
 extern int32_t dbinput;
 extern int32_t inputBusy;
-extern int16_t ammo_change_timer;
-extern char ammo_change_buf[12];
+extern int32_t raw_input_this_frame;
+// The commands of the keys held at the last read, before TRNG's filter, its key mask (flipeffect 51) and the
+// simulated keys: what a TRNG loop of its own reads (LeggiDirectInput, 1.3.0.7 0x1003ac82) - the diary.
+extern int32_t keys_held_this_frame;
+extern int32_t ammo_change_until;   // GlobalCounter up to which the name of the new ammunition shows
+extern char ammo_change_buf[128];

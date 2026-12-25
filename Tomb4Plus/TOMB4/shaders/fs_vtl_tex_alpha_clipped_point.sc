@@ -23,8 +23,7 @@ void main()
 	}
 
 	// Blend fog
-	float depth = (gl_FragCoord.z / gl_FragCoord.w);
-	float fogFactor = CalculateFogFactor(depth, u_fogParameters.x, u_fogParameters.y);
+	float fogFactor = CalculateDistanceFogFactor(gl_FragCoord, u_fogParameters);
 	outCol.rgb = mix(outCol.rgb, u_fogColor.rgb, fogFactor);
 
 	// Volumetric Fog

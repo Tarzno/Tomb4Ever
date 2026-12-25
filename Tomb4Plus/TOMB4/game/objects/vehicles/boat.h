@@ -32,7 +32,11 @@ struct BOAT_INFO {
 
 extern void InitialiseBoat(int16_t item_num);
 extern void BoatCollision(int16_t item_num, ITEM_INFO *l, COLL_INFO *coll);
+extern void BoatGetOn(int16_t item_num, ITEM_INFO *l, int32_t geton);
 extern void DrawBoat(ITEM_INFO *item);
+
+// OCB 0x20 and 0x80 together: the bar of the fuel is shown (NGCustomBarDrawBoatFuel).
+extern bool BoatShowsFuelBar(const ITEM_INFO *item);
 
 extern void RubberBoatControl(int16_t item_num);
 extern void MotorBoatControl(int16_t item_num);

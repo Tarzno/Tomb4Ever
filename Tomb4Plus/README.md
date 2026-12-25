@@ -23,3 +23,10 @@ The exception to this if you find an existing  implementation of a TRNG, FLEP, o
 
 ### License:
 This project is licensed under the GNU General Public License - see the [LICENSE](https://github.com/SaracenOne/TOMB4/blob/level_editor_v2/LICENSE) file for details
+
+The macOS port's changes are Copyright (C) 2026 Tarzno and Anthropic Claude, also under GPL-3.0. Every component
+from other projects, its licence and what a release must carry: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+This is an unofficial fan project, free of charge. The original game, Tomb Raider: The Last Revelation, was developed by Core Design Ltd.
+and published by Eidos Interactive. Today Tomb Raider and Lara Croft belong to Crystal Dynamics or its affiliates. The studio is part of
+Embracer Group's Fellowship Entertainment. This project is not affiliated with, sponsored by, or endorsed by any of these companies.

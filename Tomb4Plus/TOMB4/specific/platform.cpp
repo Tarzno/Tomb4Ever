@@ -1,5 +1,9 @@
+#if defined(__APPLE__) || defined(__linux__)
+#include <execinfo.h>
+#endif
 #include "../tomb4/pch.h"
 #include "platform.h"
+#include "../tomb4/level_facts.h"
 
 #include <string.h>
 
@@ -7,6 +11,9 @@
 #include <windows.h>
 #elif defined(__linux__) || defined(__unix__) || defined(__APPLE__) || defined(_POSIX_VERSION)
 #include <dirent.h>
+#ifdef __APPLE__
+#include <pthread.h>
+#endif
 #else
 #error "Platform not supported"
 #endif
@@ -145,6 +152,7 @@ void platform_find_file_with_substring(const char* dir_path, const char* substri
 				break;
 			} else {
 				Log(1, "Filename %s too long!", dp->d_name);
+				closedir(dirp);
 				return;
 			}
 		}
@@ -164,17 +172,80 @@ int32_t platform_string_ends_with(const char* str, const char* suffix) {
 	return strncmp(str + len_str - len_suffix, suffix, len_suffix) == 0;
 }
 
+bool platform_info_mode = false;
+int32_t platform_load_slot = -1;
+int32_t platform_convert_slot = -1;   // CONVERT=<slot>, tomb4/save_convert.h
+bool platform_setup_requested = false;
+
+std::string platform_json_string(const char* text) {
+	std::string out = "\"";
+	for (const uint8_t* p = (const uint8_t*)(text ? text : ""); *p; p++) {
+		char esc[8];
+		if (*p == '"' || *p == '\\') {
+			out += '\\';
+			out += (char)*p;
+		} else if (*p < 0x20 || *p >= 0x7F) {
+			snprintf(esc, sizeof(esc), "\\u%04x", (unsigned)*p);
+			out += esc;
+		} else {
+			out += (char)*p;
+		}
+	}
+	out += '"';
+	return out;
+}
+
 void platform_fatal_error(const char* s, ...) {
 	va_list list;
 	char buf[4096];
 
 	va_start(list, s);
-	vsprintf(buf, s, list);
-	strcat(buf, "\n");
+	vsnprintf(buf, sizeof(buf) - 2, s, list);
 	va_end(list);
+
+	if (platform_info_mode) {
+		// The caller is a program reading stdout: the reason as data, and no box.
+		printf("T4P_INFO_JSON: {\"info\":1,\"error\":%s}\n", platform_json_string(buf).c_str());
+		fflush(stdout);
+		exit(1);
+	}
+
+	if (T4PFactsRuns()) {   // FACTS= (log 1294): as INFO=json - the reason as data, and no box
+		printf("T4P_FACTS: {\"facts\":1,\"error\":%s}\n", platform_json_string(buf).c_str());
+		fflush(stdout);
+		exit(1);
+	}
+
+	strcat(buf, "\n");
 
 	Log(0, "Fatal Error: %s", buf);
 
+	// Also print to stderr so the error is visible when launched from a terminal.
+	fprintf(stderr, "Fatal Error: %s", buf);
+
+#if defined(__APPLE__) || defined(__linux__)
+	// Name the caller (log 647): a fatal error with no backtrace cost a whole investigation.
+	{
+		void* frames[32];
+		int n = backtrace(frames, 32);
+		char** syms = backtrace_symbols(frames, n);
+		if (syms) {
+			for (int i = 0; i < n; i++) {
+				Log(0, "  bt[%d] %s", i, syms[i]);
+				fprintf(stderr, "  bt[%d] %s\n", i, syms[i]);
+			}
+			free(syms);
+		}
+	}
+#endif
+	fflush(stderr);
+
+#ifdef __APPLE__
+	// AppKit aborts (SIGTRAP) if a window is ordered front off the main
+	// thread, and fatal errors are raised from the game thread; the message
+	// is already on stderr and in the log, so skip the box there.
+	if (pthread_main_np())
+#endif
 	SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
 	                         "Tomb4Main",
 	                         buf,
@@ -199,7 +270,7 @@ void platform_message_box(const char* s, ...) {
 }
 
 bool platform_create_directory(const char* path) {
-#ifdef UNICODE
+#if defined(UNICODE) && defined(_WIN32)
 	wchar_t tmp[MAX_PATH];
 	wchar_t* p = NULL;
 	size_t len;
@@ -237,10 +308,14 @@ bool platform_create_directory(const char* path) {
 		return false;
 	}
 #else
-	char tmp[256];
+	// 256 bytes until log 1278: a longer path was cut and the cut one made - a savegame folder the
+	// player chose ([paths] game_data) can be long.
+	char tmp[4096];
 	char* p = NULL;
 	size_t len;
 
+	if (!path || !path[0] || strlen(path) >= sizeof(tmp))
+		return false;
 	snprintf(tmp, sizeof(tmp), "%s", path);
 	len = strlen(tmp);
 	if (tmp[len - 1] == *PATH_SEPARATOR) {
@@ -304,7 +379,7 @@ std::string platform_get_userdata_path() {
 			userdata_path_dir = ".";
 			userdata_path_dir += PATH_SEPARATOR;
 		} else {
-			userdata_path_dir = SDL_GetPrefPath("", "Tomb4Plus");
+			userdata_path_dir = SDL_GetPrefPath("", "Tomb4Ever");
 		}
 	}
 

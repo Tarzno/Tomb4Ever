@@ -1,0 +1,1448 @@
+{
+ "known": [
+  {
+   "authors": "Agnes",
+   "date": "22/07/2005",
+   "dir": "Agnes-Sudeki",
+   "name": "Sudeki",
+   "userDirectory": "Agnes-Sudeki"
+  },
+  {
+   "authors": "Bojrkraider",
+   "date": "28/12/2006",
+   "dir": "Bojrkraider-ExperimentFullVersion",
+   "name": "The Experimental: Full Version",
+   "userDirectory": "Bojrkraider-ExperimentFullVersion"
+  },
+  {
+   "authors": "Bojrkraider",
+   "date": "22/10/2003",
+   "dir": "Bojrkraider-ForgottenCaveDemo",
+   "name": "The Experiment - Forgotten Cave (Demo)",
+   "userDirectory": "Bojrkraider-ForgottenCaveDemo"
+  },
+  {
+   "authors": "Chronicles5",
+   "date": "17/08/2002",
+   "dir": "Chronicles5-NorthernShrineOfBrahma",
+   "name": "Northern Shrine of Brahma",
+   "userDirectory": "Chronicles5-NorthernShrineOfBrahma"
+  },
+  {
+   "authors": "Core Design",
+   "date": "24/11/1999",
+   "dir": "CoreDesign-TheLastRevelation",
+   "name": "Tomb Raider: The Last Revelation",
+   "userDirectory": "CoreDesign-TheLastRevelation"
+  },
+  {
+   "authors": "Core Design / Eidos Interactive",
+   "date": "24/11/2000",
+   "dir": "CoreDesign-TombRaiderLevelEditor",
+   "name": "Tomb Raider Level Editor",
+   "userDirectory": "CoreDesign-TombRaiderLevelEditor"
+  },
+  {
+   "authors": "Core Design",
+   "date": "17/12/1999",
+   "dir": "CoreDesign-TombRaiderTimesExclusive",
+   "name": "Tomb Raider: The Times Exclusive",
+   "userDirectory": "CoreDesign-TombRaiderTheTimesExclusive"
+  },
+  {
+   "authors": "Dan the Jazzman",
+   "date": "03/12/2002",
+   "dir": "DanTheJazzman-LegacyOfDomino",
+   "name": "The Legacy of Domino",
+   "userDirectory": "DanTheJazzman-LegacyOfDomino"
+  },
+  {
+   "authors": "Dan the Jazzman",
+   "date": "29/07/2004",
+   "dir": "DanTheJazzman-TitanExpress",
+   "name": "Titan Express",
+   "userDirectory": "DanTheJazzman-TitanExpress"
+  },
+  {
+   "authors": "Data",
+   "date": "13/01/2002",
+   "dir": "Data-CastleDoomsday",
+   "name": "Castle Doomsday",
+   "userDirectory": "Data-CastleDoomsday"
+  },
+  {
+   "authors": "Data",
+   "date": "13/06/2002",
+   "dir": "Data-CastleDoomsday2",
+   "name": "Castle Doomsday 2 - Doomsday's Dungeons",
+   "userDirectory": "Data-CastleDoomsday2"
+  },
+  {
+   "authors": "Data",
+   "date": "13/02/2003",
+   "dir": "Data-CastleDoomsday3",
+   "name": "Castle Doomsday 3 - The Final Battle",
+   "userDirectory": "Data-CastleDoomsday3"
+  },
+  {
+   "authors": "Devoid22",
+   "date": "28/08/2003",
+   "dir": "Devoid22-TheCurseOfXianDemo",
+   "name": "The Curse of Xian (Demo) - Marco's Mansion",
+   "userDirectory": "Devoid22-TheCurseOfXianDemo"
+  },
+  {
+   "authors": "Dhama",
+   "date": "27/01/2004",
+   "dir": "Dhama-CastleDoomsday4",
+   "name": "Castle Doomsday 4 - Chronicles",
+   "userDirectory": "Dhama-CastleDoomsday4"
+  },
+  {
+   "authors": "Dhama",
+   "date": "27/04/2001",
+   "dir": "Dhama-TowerBridge",
+   "name": "The Tower Bridge Incident (Demo)",
+   "userDirectory": "Dhama-TowerBridge"
+  },
+  {
+   "authors": "Dhama",
+   "date": "26/07/2001",
+   "dir": "Dhama-TowerBridge2",
+   "name": "Tower Bridge 2 - The Last Renovation",
+   "userDirectory": "Dhama-TowerBridge2"
+  },
+  {
+   "authors": "Dwayne",
+   "date": "01/03/2001",
+   "dir": "Dwayne-BeyondOfGobi",
+   "name": "Beyond of Gobi",
+   "userDirectory": "Dwayne-BeyondOfGobi"
+  },
+  {
+   "authors": "AL_COLLOT, Apollo, Brad Casali, Data, DJ Tech, Driber, eTux, GeckoKid, hteS, Jeffery van Oort, KingSpyder, Kiopo, LeeO, MichaelP, Netslider, NoAngel, Sage of Time, Seth, Suzie Croft, Treeble, TrueRaider, VonCroy, zozo",
+   "date": "15/03/2003",
+   "dir": "EidosForum-CommunityLevel1",
+   "name": "Community Level 1",
+   "userDirectory": "EidosForum-CommunityLevel1"
+  },
+  {
+   "authors": "Emoo",
+   "date": "22/09/2002",
+   "dir": "Emoo-IslandOfTheSilverMoon",
+   "name": "Island of the Silver Moon",
+   "userDirectory": "Emoo-IslandOfTheSilverMoon"
+  },
+  {
+   "authors": "EssGee",
+   "date": "17/06/2005",
+   "dir": "EssGee-EvilKnowsNoBoundaries",
+   "name": "Evil Knows no Boundaries",
+   "userDirectory": "EssGee-EvilKnowsNoBoundaries"
+  },
+  {
+   "authors": "EssGee",
+   "date": "19/03/2004",
+   "dir": "EssGee-LegendGoldenScorpion",
+   "name": "Legend of the Golden Scorpion",
+   "userDirectory": "EssGee-LegendGoldenScorpion"
+  },
+  {
+   "authors": "EssGee, GMac, Raider X",
+   "date": "25/10/2005",
+   "dir": "EssGeeGMacRaiderX-JungleRuins3",
+   "name": "Jungle Ruins 3",
+   "userDirectory": "EssGeeGMacRaiderX-JungleRuins3"
+  },
+  {
+   "authors": "GMac, Raider X",
+   "date": "26/08/2004",
+   "dir": "GMacRaiderX-JungleRuins",
+   "name": "Jungle Ruins",
+   "userDirectory": "GMacRaiderX-JungleRuins"
+  },
+  {
+   "authors": "GMac, Raider X",
+   "date": "22/04/2005",
+   "dir": "GMacRaiderX-JungleRuins2",
+   "name": "Jungle Ruins 2",
+   "userDirectory": "GMacRaiderX-JungleRuins2"
+  },
+  {
+   "authors": "GeckoKid",
+   "date": "06/01/2001",
+   "dir": "GeckoKid-BeneathTheForbiddenCity",
+   "name": "Beneath the Forbidden City",
+   "userDirectory": "GeckoKid-BeneathForbiddenCity"
+  },
+  {
+   "authors": "GeckoKid",
+   "date": "30/09/2003",
+   "dir": "GeckoKid-TheDawnTaiShanEpisode",
+   "name": "The Dawn - Tai Shan Episode",
+   "userDirectory": "GeckoKid-TheDawnTaiShanEpisode"
+  },
+  {
+   "authors": "Harly Wuson",
+   "date": "07/04/2001",
+   "dir": "HarlyWuson-FHsv",
+   "name": "FHsv",
+   "userDirectory": "HarlyWuson-FHsv"
+  },
+  {
+   "authors": "Harly Wuson",
+   "date": "03/03/2002",
+   "dir": "HarlyWuson-TheLostAcropolis13",
+   "name": "The Lost Acropolis 1-3",
+   "userDirectory": "HarlyWuson-TheLostAcropolis13"
+  },
+  {
+   "authors": "Harly Wuson",
+   "date": "21/01/2001",
+   "dir": "HarlyWuson-ValleyOfTheHell1",
+   "name": "Valley of the Hell 1",
+   "userDirectory": "HarlyWuson-ValleyOfTheHell1"
+  },
+  {
+   "authors": "Harly Wuson",
+   "date": "11/08/2001",
+   "dir": "HarlyWuson-ValleyOfTheHell2",
+   "name": "Valley of the Hell 2",
+   "userDirectory": "HarlyWuson-ValleyOfTheHell2"
+  },
+  {
+   "authors": "Hendrik Kunze",
+   "date": "24/03/2003",
+   "dir": "HendrikKunze-TheQuickAndTheDead",
+   "name": "The Quick and the Dead",
+   "userDirectory": "HendrikKunze-TheQuickAndTheDead"
+  },
+  {
+   "authors": "Hokolo",
+   "date": "12/05/2001",
+   "dir": "Hokolo-CaveOfPandora",
+   "name": "The Cave of Pandora/Lost Camp",
+   "userDirectory": "Hokolo-CaveOfPandora"
+  },
+  {
+   "authors": "Hokolo",
+   "date": "24/09/2001",
+   "dir": "Hokolo-TwilightCity",
+   "name": "Twilight City",
+   "userDirectory": "Hokolo-TwilightCity"
+  },
+  {
+   "authors": "Horus",
+   "date": "12/07/2004",
+   "dir": "Horus-FragmentsOfTheCore",
+   "name": "Fragments of the Core",
+   "userDirectory": "Horus-FragmentsOfTheCore"
+  },
+  {
+   "authors": "Horus",
+   "date": "24/11/2006",
+   "dir": "Horus-NeonGod",
+   "name": "Neon God",
+   "userDirectory": "Horus-NeonGod"
+  },
+  {
+   "authors": "Inchdix",
+   "date": "25/07/2001",
+   "dir": "Inchdix-CelticFolly",
+   "name": "Celtic Folly",
+   "userDirectory": "Inchdix-CelticFolly"
+  },
+  {
+   "authors": "Inchdix",
+   "date": "08/11/2007",
+   "dir": "Inchdix-CelticFollyv2",
+   "name": "Celtic Folly v2",
+   "userDirectory": "Inchdix-CelticFollyv2"
+  },
+  {
+   "authors": "Inchdix",
+   "date": "21/06/2002",
+   "dir": "Inchdix-HiddenGardenFullSeries",
+   "name": "Hidden Garden (full series)",
+   "userDirectory": "Inchdix-HiddenGardenFullSeries"
+  },
+  {
+   "authors": "Isis",
+   "date": "06/08/2002",
+   "dir": "Isis-LostCityLuma",
+   "name": "Lost City of Luma",
+   "userDirectory": "Isis-LostCityLuma"
+  },
+  {
+   "authors": "Isis",
+   "date": "08/06/2002",
+   "dir": "Isis-TempleOfThor",
+   "name": "Temple of Thor",
+   "userDirectory": "Isis-TempleOfThor"
+  },
+  {
+   "authors": "Isis",
+   "date": "12/07/2005",
+   "dir": "Isis-TheWrathOfThor",
+   "name": "The Wrath of Thor",
+   "userDirectory": "Isis-TheWrathOfThor"
+  },
+  {
+   "authors": "Isis",
+   "date": "22/01/2003",
+   "dir": "Isis-TowerOfSumpta",
+   "name": "Tower of Sumpta / Beneath the Tower",
+   "userDirectory": "Isis-TowerOfSumpta"
+  },
+  {
+   "authors": "Jedi Master",
+   "date": "01/09/2004",
+   "dir": "JediMaster-LOTGBonusPack1",
+   "name": "Legacy of the Gods - Bonus Pack 1",
+   "userDirectory": "JediMaster-LOTGBonusPack1"
+  },
+  {
+   "authors": "Jedi Master",
+   "date": "24/02/2005",
+   "dir": "JediMaster-LOTGBonusPack2",
+   "name": "Legacy of the Gods - Bonus Pack 2",
+   "userDirectory": "JediMaster-LOTGBonusPack2"
+  },
+  {
+   "authors": "Jedi Master",
+   "date": "14/09/2002",
+   "dir": "JediMaster-SouthAmerica13",
+   "name": "South America 1-3",
+   "userDirectory": "JediMaster-SouthAmerica13"
+  },
+  {
+   "authors": "Jedi Master",
+   "date": "10/10/2002",
+   "dir": "JediMaster-SouthAmerica4",
+   "name": "South America 4 - The Forgotten World",
+   "userDirectory": "JediMaster-SouthAmerica4"
+  },
+  {
+   "authors": "Jedi Master",
+   "date": "03/12/2002",
+   "dir": "JediMaster-SouthAmerica57",
+   "name": "South America 5-7",
+   "userDirectory": "JediMaster-SouthAmerica57"
+  },
+  {
+   "authors": "Jedi Master",
+   "date": "12/12/2003",
+   "dir": "Jedimaster-LegacyoftheGods",
+   "name": "Legacy of the Gods",
+   "userDirectory": "Jedimaster-LegacyOfTheGods"
+  },
+  {
+   "authors": "Jeyem",
+   "date": "01/12/2001",
+   "dir": "Jeyem-TheLostValley",
+   "name": "The Lost Valley",
+   "userDirectory": "Jeyem-TheLostValley"
+  },
+  {
+   "authors": "Josep Borrut",
+   "date": "21/04/2005",
+   "dir": "JosepBorrut-AWitchShallBeBorn",
+   "name": "A Witch Shall be Born",
+   "userDirectory": "JosepBorrut-AWitchShallBeBorn"
+  },
+  {
+   "authors": "Josep Borrut",
+   "date": "19/09/2002",
+   "dir": "JosepBorrut-TarragonaFullSeries",
+   "name": "Tarragona (Full Series)",
+   "userDirectory": "JosepBorrut-TarragonaFullSeries"
+  },
+  {
+   "authors": "Lizard Queen",
+   "date": "01/06/2007",
+   "dir": "LizardQueen-The10thLife",
+   "name": "The 10th Life",
+   "userDirectory": "LizardQueen-The10thLife"
+  },
+  {
+   "authors": "Lorane",
+   "date": "22/09/2004",
+   "dir": "Lorane-SamAgainstAnubis",
+   "name": "Sam Against Anubis",
+   "userDirectory": "Lorane-SamAgainstAnubis"
+  },
+  {
+   "authors": "Idealist",
+   "date": "15/08/2003",
+   "dir": "LorenGolden-TombRaiderPeru",
+   "name": "Tomb Raider Peru",
+   "userDirectory": "LorenGolden-TombRaiderPeru"
+  },
+  {
+   "authors": "MagPlus",
+   "date": "07/12/2005",
+   "dir": "MagPlus-EgyptianDreamTutorial",
+   "name": "Egyptian Dream - Tutorial",
+   "userDirectory": "MagPlus-EgyptianDreamTutorial"
+  },
+  {
+   "authors": "MagPlus",
+   "date": "25/03/2005",
+   "dir": "MagPlus-KnightsOfTerafosia",
+   "name": "Lara Croft and the Knights of Terafosia",
+   "userDirectory": "MagPlus-KnightsOfTerafosia"
+  },
+  {
+   "authors": "MagPlus",
+   "date": "20/02/2003",
+   "dir": "MagPlus-TheRescueFullSeries",
+   "name": "The Rescue (Full Series)",
+   "userDirectory": "MagPlus-TheRescueFullSeries"
+  },
+  {
+   "authors": "Mirai",
+   "date": "25/01/2001",
+   "dir": "Mirai-Tokyo1StudioUmmo",
+   "name": "TombRaider Tokyo 1 - Studio Ummo",
+   "userDirectory": "Mirai-Tokyo1StudioUmmo"
+  },
+  {
+   "authors": "Mirai",
+   "date": "05/07/2001",
+   "dir": "Mirai-Tokyo9GrandLodgeDarkLair",
+   "name": "TR Tokyo 9 - Grand Lodge / Dark Lair",
+   "userDirectory": "Mirai-Tokyo9GrandLodgeDarkLair"
+  },
+  {
+   "authors": "Miss Kroft",
+   "date": "01/03/2001",
+   "dir": "MissKroft-AlexandersTomb",
+   "name": "Alexander's Tomb",
+   "userDirectory": "MissKroft-AlexandersTomb"
+  },
+  {
+   "authors": "Miss Kroft",
+   "date": "21/06/2005",
+   "dir": "MissKroft-AlexandersTomb2",
+   "name": "Alexander's Tomb II",
+   "userDirectory": "MissKroft-AlexandersTomb2"
+  },
+  {
+   "authors": "Miss Kroft",
+   "date": "24/12/2003",
+   "dir": "MissKroft-ChristmasInVenice",
+   "name": "LB Advent Calendar 2003 - Christmas in Venice",
+   "userDirectory": "MissKroft-ChristmasInVenice"
+  },
+  {
+   "authors": "Miss Kroft",
+   "date": "15/03/2004",
+   "dir": "MissKroft-HanamiInKyoto",
+   "name": "Hanami in Kyoto",
+   "userDirectory": "MissKroft-HanamiInKyoto"
+  },
+  {
+   "authors": "Miss Kroft",
+   "date": "09/12/2004",
+   "dir": "MissKroft-MyHomeSweetHome",
+   "name": "LB Advent Calendar 2004 - My Home Sweet Home",
+   "userDirectory": "MissKroft-MyHomeSweetHome"
+  },
+  {
+   "authors": "Miss Kroft",
+   "date": "05/02/2005",
+   "dir": "MissKroft-RestlessInParis",
+   "name": "Restless in Paris - Dawn in the Backyards",
+   "userDirectory": "MissKroft-RestlessInParis"
+  },
+  {
+   "authors": "Miss Kroft",
+   "date": "04/09/2003",
+   "dir": "MissKroft-Walhalla1-5",
+   "name": "Walhalla",
+   "userDirectory": "MissKroft-Walhalla1-5"
+  },
+  {
+   "authors": "Miss Kroft",
+   "date": "13/02/2002",
+   "dir": "MissKroft-YnysWitrin1",
+   "name": "Ynys Witrin - Episode 1",
+   "userDirectory": "MissKroft-YnysWitrin1"
+  },
+  {
+   "authors": "Miss Kroft",
+   "date": "28/06/2002",
+   "dir": "MissKroft-YnysWitrin2",
+   "name": "Ynys Witrin - Episode 2",
+   "userDirectory": "MissKroft-YnysWitrin2"
+  },
+  {
+   "authors": "Miss Kroft",
+   "date": "11/08/2002",
+   "dir": "MissKroft-YnysWitrin3",
+   "name": "Ynys Witrin - Episode 3",
+   "userDirectory": "MissKroft-YnysWitrin3"
+  },
+  {
+   "authors": "NoAngel",
+   "date": "22/08/2001",
+   "dir": "NoAngel-MoonCathedral",
+   "name": "The Moon Cathedral",
+   "userDirectory": "NoAngel-MoonCathedral"
+  },
+  {
+   "authors": "Nobu",
+   "date": "01/04/2003",
+   "dir": "Nobu-Taki",
+   "name": "Taki (Waterfall)",
+   "userDirectory": "Nobu-Taki"
+  },
+  {
+   "authors": "Oxy",
+   "date": "12/03/2005",
+   "dir": "Oxy-DayCastle",
+   "name": "Day Castle",
+   "userDirectory": "Oxy-DayCastle"
+  },
+  {
+   "authors": "Oxy",
+   "date": "18/11/2003",
+   "dir": "Oxy-FrostyMansion",
+   "name": "Frosty Mansion",
+   "userDirectory": "Oxy-FrostyMansion"
+  },
+  {
+   "authors": "Oxy",
+   "date": "12/04/2004",
+   "dir": "Oxy-GhostLibrary",
+   "name": "Ghost Library",
+   "userDirectory": "Oxy-GhostLibrary"
+  },
+  {
+   "authors": "Oxy",
+   "date": "13/01/2004",
+   "dir": "Oxy-HarpysHouse",
+   "name": "Harpy's House",
+   "userDirectory": "Oxy-HarpysHouse"
+  },
+  {
+   "authors": "Oxy",
+   "date": "11/09/2005",
+   "dir": "Oxy-MysteryLand",
+   "name": "Mystery Land",
+   "userDirectory": "Oxy-MysteryLand"
+  },
+  {
+   "authors": "Oxy",
+   "date": "21/10/2003",
+   "dir": "Oxy-NightCastle",
+   "name": "Night Castle",
+   "userDirectory": "Oxy-NightCastle"
+  },
+  {
+   "authors": "Oxy",
+   "date": "03/09/2004",
+   "dir": "Oxy-SaveTwoBabyDragons",
+   "name": "Save Two Baby Dragons",
+   "userDirectory": "Oxy-SaveTwoBabyDragons"
+  },
+  {
+   "authors": "Oxy",
+   "date": "13/01/2005",
+   "dir": "Oxy-SkeletonsLastWill",
+   "name": "Skeleton's Last Will",
+   "userDirectory": "Oxy-SkeletonsLastWill"
+  },
+  {
+   "authors": "Piega",
+   "date": "20/04/2001",
+   "dir": "Piega-BlackPalace",
+   "name": "Black Palace",
+   "userDirectory": "Piega-BlackPalace"
+  },
+  {
+   "authors": "Piega",
+   "date": "06/02/2001",
+   "dir": "Piega-CatacombTowers",
+   "name": "Catacomb Towers",
+   "userDirectory": "Piega-CatacombTowers"
+  },
+  {
+   "authors": "Piega",
+   "date": "07/11/2001",
+   "dir": "Piega-LastCrusade",
+   "name": "The Last Crusade",
+   "userDirectory": "Piega-LastCrusade"
+  },
+  {
+   "authors": "Piega",
+   "date": "22/08/2005",
+   "dir": "Piega-SanctuaryOfSoulsDemo",
+   "name": "Sanctuary of Souls (Demo)",
+   "userDirectory": "Piega-SanctuaryOfSoulsDemo"
+  },
+  {
+   "authors": "Piega",
+   "date": "19/10/2002",
+   "dir": "Piega-SanctuaryOfWaterIceAndFire",
+   "name": "The Sanctuary of Water, Ice and Fire",
+   "userDirectory": "Piega-SanctuaryOfWaterIceAndFire"
+  },
+  {
+   "authors": "Pouco2",
+   "date": "16/06/2002",
+   "dir": "Pouco2-RommelsTreasure1-5",
+   "name": "Rommel's Treasure (1-5)",
+   "userDirectory": "Pouco2-RommelsTreasure1-5"
+  },
+  {
+   "authors": "Psiko",
+   "date": "15/01/2002",
+   "dir": "Psiko-COTW",
+   "name": "Center of the World",
+   "userDirectory": "Psiko-COTW"
+  },
+  {
+   "authors": "Psiko",
+   "date": "24/03/2004",
+   "dir": "Psiko-TRA",
+   "name": "Tomb Raider A - The Techno Egyptians...",
+   "userDirectory": "Psiko-TRA"
+  },
+  {
+   "authors": "Psiko",
+   "date": "18/06/2001",
+   "dir": "Psiko-TechnoEgyptians",
+   "name": "Techno Egyptians Portal",
+   "userDirectory": "Psiko-TechnoEgyptians"
+  },
+  {
+   "authors": "Richard Lawther",
+   "date": "22/09/2002",
+   "dir": "RichardLawther-Astrodelica12",
+   "name": "Astrodelica 1/2",
+   "userDirectory": "RichardLawther-Astrodelica12"
+  },
+  {
+   "authors": "Richard Lawther",
+   "date": "08/01/2003",
+   "dir": "RichardLawther-Astrodelica3",
+   "name": "Astrodelica 3",
+   "userDirectory": "RichardLawther-Astrodelica3"
+  },
+  {
+   "authors": "Richard Lawther",
+   "date": "07/04/2003",
+   "dir": "RichardLawther-Astrodelica4",
+   "name": "Astrodelica 4",
+   "userDirectory": "RichardLawther-Astrodelica4"
+  },
+  {
+   "authors": "Richard Lawther",
+   "date": "01/09/2004",
+   "dir": "RichardLawther-GhostTrainCastleOrr",
+   "name": "Underworld UB2 - Ghost Train at Castle Orr",
+   "userDirectory": "RichardLawther-GhostTrainCastleOrr"
+  },
+  {
+   "authors": "Richard Lawther",
+   "date": "04/11/2007",
+   "dir": "RichardLawther-OceanMoon",
+   "name": "Ocean Moon (Astrodelica Epilogue)",
+   "userDirectory": "RichardLawther-OceanMoon"
+  },
+  {
+   "authors": "Richard Lawther",
+   "date": "27/04/2004",
+   "dir": "RichardLawther-RecruitingDemonSmalls",
+   "name": "Underworld UB1 - Recruiting Demon Smalls",
+   "userDirectory": "RichardLawther-RecruitingDemonSmalls"
+  },
+  {
+   "authors": "Richard Lawther",
+   "date": "14/01/2004",
+   "dir": "RichardLawther-TheLizardKing",
+   "name": "The Lizard King",
+   "userDirectory": "RichardLawther-TheLizardKing"
+  },
+  {
+   "authors": "Richard Lawther, Bojrkraider, Titak, Trix,",
+   "date": "29/01/2007",
+   "dir": "RichardLawther-UB4",
+   "name": "Underworld UB4 - Taking Care of Business",
+   "userDirectory": "RichardLawther-UB4"
+  },
+  {
+   "authors": "Richard Lawther, Titak",
+   "date": "19/04/2005",
+   "dir": "RichardLawtherTitak-PlainOfJars",
+   "name": "Underworld UB3 - The Plain of Jars",
+   "userDirectory": "RichardLawtherTitak-PlainOfJars"
+  },
+  {
+   "authors": "Schookbaer",
+   "date": "09/02/2002",
+   "dir": "Schookbaer-QualopecsCurse",
+   "name": "Qualopec's Curse - A Bad Dream",
+   "userDirectory": "Schookbaer-QualopecsCurse"
+  },
+  {
+   "authors": "Schookbaer",
+   "date": "22/12/2002",
+   "dir": "Schookbaer-TheForgeOfScion",
+   "name": "Qualopec's Curse 2 - The Forge of Scion",
+   "userDirectory": "Schookbaer-TheForgeOfScion"
+  },
+  {
+   "authors": "Seifer Zero",
+   "date": "21/11/2004",
+   "dir": "SeiferZero-TwinCrystals",
+   "name": "Twin Crystals",
+   "userDirectory": "SeiferZero-TwinCrystals"
+  },
+  {
+   "authors": "Seifer Zero",
+   "date": "21/05/2005",
+   "dir": "SeiferZero-TwinCrystals2Part1",
+   "name": "Twin Crystals 2 - Part 1",
+   "userDirectory": "SeiferZero-TwinCrystals2Part1"
+  },
+  {
+   "authors": "Bojrkraider, Cowboy, Dhama, Essgee, GMac, Raider X, Titak",
+   "date": "12/08/2006",
+   "dir": "TheTeam-CoyoteCreek",
+   "name": "Coyote Creek",
+   "userDirectory": "TheTeam-CoyoteCreek"
+  },
+  {
+   "authors": "Titak",
+   "date": "05/06/2003",
+   "dir": "Titak-CatacombsRevisited",
+   "name": "Catacombs Revisited",
+   "userDirectory": "Titak-CatacombsRevisited"
+  },
+  {
+   "authors": "Titak",
+   "date": "12/12/2003",
+   "dir": "Titak-HimalayanMysteriesPart1",
+   "name": "Himalayan Mysteries - Part 1",
+   "userDirectory": "Titak-HimalayanMysteriesPart1"
+  },
+  {
+   "authors": "Titak",
+   "date": "16/08/2003",
+   "dir": "Titak-JungleFever",
+   "name": "Jungle Fever",
+   "userDirectory": "Titak-JungleFever"
+  },
+  {
+   "authors": "Titak",
+   "date": "25/05/2003",
+   "dir": "Titak-RealmOfTheDamned",
+   "name": "Realm of the Damned",
+   "userDirectory": "Titak-RealmOfTheDamned"
+  },
+  {
+   "authors": "Titak",
+   "date": "11/02/2003",
+   "dir": "Titak-ReturnToEgypt",
+   "name": "Return to Egypt",
+   "userDirectory": "Titak-ReturnToEgypt"
+  },
+  {
+   "authors": "Titak",
+   "date": "26/05/2003",
+   "dir": "Titak-SearchForTheMysticStones",
+   "name": "Search for the Mystic Stones",
+   "userDirectory": "Titak-SearchForTheMysticStones"
+  },
+  {
+   "authors": "Titak",
+   "date": "24/06/2003",
+   "dir": "Titak-WeeklyBusinessMonday",
+   "name": "Weekly Business - Monday",
+   "userDirectory": "Titak-WeeklyBusinessMonday"
+  },
+  {
+   "authors": "Titak",
+   "date": "08/07/2003",
+   "dir": "Titak-WeeklyBusinessTuesday",
+   "name": "Weekly Businesss - Tuesday",
+   "userDirectory": "Titak-WeeklyBusinessTuesday"
+  },
+  {
+   "authors": "Tomo",
+   "date": "28/07/2001",
+   "dir": "Tomo-Athens",
+   "name": "The Last Saga 1 - Athens",
+   "userDirectory": "Tomo-Athens"
+  },
+  {
+   "authors": "Tomo",
+   "date": "06/10/2001",
+   "dir": "Tomo-HouseLevel",
+   "name": "Tomo's House Level",
+   "userDirectory": "Tomo-HouseLevel"
+  },
+  {
+   "authors": "Tomo",
+   "date": "22/11/2002",
+   "dir": "Tomo-SecretUnderwaterBase",
+   "name": "Secret Underwater Base",
+   "userDirectory": "Tomo-SecretUnderwaterBase"
+  },
+  {
+   "authors": "Tomo",
+   "date": "13/03/2001",
+   "dir": "Tomo-TempleOfTaurus",
+   "name": "Temple of Taurus",
+   "userDirectory": "Tomo-TempleOfTaurus"
+  },
+  {
+   "authors": "Tomo",
+   "date": "26/06/2001",
+   "dir": "Tomo-TempleOfTimeV1",
+   "name": "The Last Saga 2 - The Temple of Time",
+   "userDirectory": "Tomo-TempleOfTimeV1"
+  },
+  {
+   "authors": "Tomo",
+   "date": "14/04/2002",
+   "dir": "Tomo-TempleOfTimeV2",
+   "name": "Temple of Time v2.0",
+   "userDirectory": "Tomo-TempleOfTimeV2"
+  },
+  {
+   "authors": "Tomo",
+   "date": "06/06/2001",
+   "dir": "Tomo-TheBaseV2",
+   "name": "The Base (v.2.00)",
+   "userDirectory": "Tomo-TheBaseV2"
+  },
+  {
+   "authors": "Tomo",
+   "date": "05/08/2003",
+   "dir": "Tomo-TheLastSaga4",
+   "name": "The Last Saga 4",
+   "userDirectory": "Tomo-TheLastSaga4"
+  },
+  {
+   "authors": "Tomo",
+   "date": "18/01/2002",
+   "dir": "Tomo-Volcano",
+   "name": "The Last Saga 3 - Volcano",
+   "userDirectory": "Tomo-TheLastSaga3"
+  },
+  {
+   "authors": "Tony Tomb",
+   "date": "27/09/2004",
+   "dir": "TonyTomb-CavernsOfTheDead",
+   "name": "Caverns of the Dead",
+   "userDirectory": "TonyTomb-CavernsOfTheDead"
+  },
+  {
+   "authors": "Tony Tomb",
+   "date": "11/11/2004",
+   "dir": "TonyTomb-IsleOfTheSunPart1",
+   "name": "Isle of the Sun Part 1",
+   "userDirectory": "TonyTomb-IsleOfTheSunPart1"
+  },
+  {
+   "authors": "Tony Tomb",
+   "date": "03/02/2005",
+   "dir": "TonyTomb-IsleOfTheSunPart2",
+   "name": "Isle of the Sun Part 2",
+   "userDirectory": "TonyTomb-IsleOfTheSunPart2"
+  },
+  {
+   "authors": "Tony Tomb",
+   "date": "19/08/2004",
+   "dir": "TonyTomb-PassageToMu12",
+   "name": "Passage to Mu 1/2",
+   "userDirectory": "TonyTomb-PassageToMu12"
+  },
+  {
+   "authors": "Tony Tomb",
+   "date": "23/07/2005",
+   "dir": "TonyTomb-PassageToMu3",
+   "name": "Passage to Mu 3 - Arrival",
+   "userDirectory": "TonyTomb-PassageToMu3"
+  },
+  {
+   "authors": "TonyTomb",
+   "date": "23/01/2006",
+   "dir": "TonyTomb-PassageToMu4",
+   "name": "Passage to Mu 4",
+   "userDirectory": "TonyTomb-PassageToMu4"
+  },
+  {
+   "authors": "Traio",
+   "date": "23/01/2003",
+   "dir": "Traio-MantuasSquares",
+   "name": "Mantua's Squares",
+   "userDirectory": "Traio-MantuasSquares"
+  },
+  {
+   "authors": "Trey",
+   "date": "06/08/2004",
+   "dir": "Trey-CityOfMarosticaDemo",
+   "name": "City of Marostica (Demo)",
+   "userDirectory": "Trey-CityOfMarosticaDemo"
+  },
+  {
+   "authors": "Trix",
+   "date": "11/09/2008",
+   "dir": "Trix-ATimeOdyssey",
+   "name": "A Time Odyssey",
+   "userDirectory": "Trix-ATimeOdyssey"
+  },
+  {
+   "authors": "Trix",
+   "date": "01/04/2004",
+   "dir": "Trix-AegeanLegends",
+   "name": "Aegean Legends",
+   "userDirectory": "Trix-AegeanLegends"
+  },
+  {
+   "authors": "Trix",
+   "date": "20/03/2003",
+   "dir": "Trix-DeadSeaScrolls",
+   "name": "The Dead Sea Scrolls",
+   "userDirectory": "Trix-DeadSeaScroll"
+  },
+  {
+   "authors": "Trix",
+   "date": "15/11/2004",
+   "dir": "Trix-TheLionsleepstonight",
+   "name": "The Lion sleeps Tonight",
+   "userDirectory": "Trix-TheLionsleepstonight"
+  },
+  {
+   "authors": "UFO",
+   "date": "01/11/2001",
+   "dir": "UFO-ReturnBluePlanet",
+   "name": "Return to the Blue Planet",
+   "userDirectory": "UFO-ReturnBluePlanet"
+  },
+  {
+   "authors": "Bojrkraider, Cuahiano Small, Dhama, eRIC, eTux, GeckoKid, GMac, Harly Wuson, Horus, Idealist, Marksdad, MichaelP, Miss Kroft, staticon, StormChaser, Tinka, tombrdr, uvavoo",
+   "date": "01/01/2005",
+   "dir": "Various-BTB2005Complete",
+   "name": "Back to Basics 2005 (Complete)",
+   "userDirectory": "Various-BTB2005Complete"
+  },
+  {
+   "authors": "Anya, Aza, BaGi, Chronicles5, dantheraider, dennis16, diamond, Hochgiftig, Horus, illyaine, Isis, Loch, Marksdad, masha, MichaelP, Mikki, Ruediger, staticon, Sweet, TC14, Tinka, Tony Tomb, userpaul",
+   "date": "01/01/2006",
+   "dir": "Various-BTB2006Complete",
+   "name": "Back to Basics 2006 (Complete)",
+   "userDirectory": "Various-BTB2006Complete"
+  },
+  {
+   "authors": "Dermahn, DJ Full, Klona, Niveus, Sabatu, Zreen",
+   "date": "25/11/2020",
+   "dir": "Various-LegendOfHathor",
+   "name": "The Legend of Hathor",
+   "userDirectory": "Various-LegendOfHathor"
+  },
+  {
+   "authors": "Agnes, Horus, illyaine, karlo002",
+   "date": "27/06/2005",
+   "dir": "Various-ReignOfChaos",
+   "name": "Reign of Chaos",
+   "userDirectory": "Various-ReignOfChaos"
+  },
+  {
+   "authors": "Codo, Cowboy, Debbie Overstreet, Emoo, EssGee, eTux, GMac, Josep Borrut, MichaelP, Psiko, Thierry Stoorne, Titak, tombrdr",
+   "date": "25/06/2004",
+   "dir": "Various-TRLEGold",
+   "name": "Lara at the Movies",
+   "userDirectory": "Various-TRLEGold"
+  },
+  {
+   "authors": "Verios",
+   "date": "04/12/2000",
+   "dir": "Verios-DarkJungle",
+   "name": "Dark Jungle",
+   "userDirectory": "Verios-DarkJungle"
+  },
+  {
+   "authors": "VoodooKiller",
+   "date": "28/01/2001",
+   "dir": "VoodooKiller-DarkFall",
+   "name": "Dark Fall",
+   "userDirectory": "VoodooKiller-DarkFall"
+  },
+  {
+   "authors": "Wasp",
+   "date": "16/09/2007",
+   "dir": "Wasp-TheTemplarArchives",
+   "name": "The Templar Archives",
+   "userDirectory": "Wasp-TheTemplarArchives"
+  },
+  {
+   "authors": "Dnf Productions",
+   "date": "31/03/2002",
+   "dir": "dnfproductions-ep1_saudiarabia_deluxe",
+   "name": "Saudi Arabia - Episode One (Deluxe Edition)",
+   "userDirectory": "dnfproductions-ep1_saudiarabia_deluxe"
+  },
+  {
+   "authors": "Dnf Productions",
+   "date": "12/06/2003",
+   "dir": "dnfproductions-ep2_russia_remastered",
+   "name": "Russia - Episode Two (Remastered Version)",
+   "userDirectory": "dnfproductions-ep2_russia_remastered"
+  },
+  {
+   "authors": "Dnf Productions",
+   "date": "04/04/2005",
+   "dir": "dnfproductions-ep3_costarica_refreshed",
+   "name": "Russia - Episode Two (Remastered Version)",
+   "userDirectory": "dnfproductions-ep3_costarica_refreshed"
+  },
+  {
+   "authors": "eRIC",
+   "date": "23/11/2006",
+   "dir": "eRIC-AndreasSword1",
+   "name": "Andreas' Sword Part1",
+   "userDirectory": "eRIC-AndreasSword1"
+  },
+  {
+   "authors": "eRIC",
+   "date": "16/12/2006",
+   "dir": "eRIC-AndreasSword2",
+   "name": "Andreas' Sword Part2",
+   "userDirectory": "eRIC-AndreasSword2"
+  },
+  {
+   "authors": "eRIC",
+   "date": "22/03/2005",
+   "dir": "eRIC-Omegapolis",
+   "name": "Omegapolis",
+   "userDirectory": "eRIC-Omegapolis"
+  },
+  {
+   "authors": "illyaine",
+   "date": "04/09/2004",
+   "dir": "illyaine-LandOfTheRisingSun",
+   "name": "Land of the Rising Sun",
+   "userDirectory": "illyaine-LandOfTheRisingSun"
+  },
+  {
+   "authors": "illyaine, masha",
+   "date": "19/12/2006",
+   "dir": "illyaine-masha-19thDecemberRemake",
+   "name": "LB Advent Calendar 2006 - December 19th Remake",
+   "userDirectory": "illyaine-masha-19thDecemberRemake"
+  },
+  {
+   "authors": "masha",
+   "date": "23/06/2003",
+   "dir": "masha-CastleRiverrun",
+   "name": "Castle Riverrun",
+   "userDirectory": "masha-CastleRiverrun"
+  },
+  {
+   "authors": "masha",
+   "date": "23/06/2006",
+   "dir": "masha-CastleRiverrunPartII",
+   "name": "Castle Riverrun - Part II",
+   "userDirectory": "masha-CastleRiverrunPartII"
+  },
+  {
+   "authors": "masha",
+   "date": "07/09/2004",
+   "dir": "masha-TheMysteryOfTheNorthernStar",
+   "name": "The Mystery of the Northern Star",
+   "userDirectory": "masha-TheMysteryOfTheNorthernStar"
+  },
+  {
+   "authors": "peacefrog",
+   "date": "25/04/2006",
+   "dir": "peacefrog-TheLazarusCurse",
+   "name": "The Lazarus Curse",
+   "userDirectory": "peacefrog-TheLazarusCurse"
+  },
+  {
+   "authors": "uranos1",
+   "date": "07/12/2005",
+   "dir": "uranos1-NightOfShadows",
+   "name": "Night of Shadows",
+   "userDirectory": "uranos1-NightOfShadows"
+  }
+ ],
+ "tuned": [
+  {
+   "authors": "Angel of Darkness",
+   "date": "25/04/2023",
+   "exe": "tomb4.exe",
+   "exeSHA1": "f4b56434a59792594348792b38bc69fe010bfc9b",
+   "file": "AngelOfDarkness-TombRaiderRedux.json",
+   "name": "Tomb Raider Redux",
+   "scriptSHA1": "2321fe46f2c38d2b1338a3b61ce9523c8e7ccbbe",
+   "userDirectory": "AngelOfDarkness-TombRaiderRedux"
+  },
+  {
+   "authors": "Uzi Master",
+   "date": "01/07/2024",
+   "exe": "tomb4.exe",
+   "exeSHA1": "458e149404a16d83d6a42a9cabbf6769d7abf3bd",
+   "file": "BtB2024_ProtectingIsis.json",
+   "name": "BtB2024 - Protecting Isis",
+   "scriptSHA1": "f61ea723a5da078045adaf813d6f62dc4c697a97",
+   "userDirectory": "BtB2024_ProtectingIsis"
+  },
+  {
+   "authors": "Tolle87",
+   "date": "01/07/2024",
+   "exe": "tomb4.exe",
+   "exeSHA1": "458e149404a16d83d6a42a9cabbf6769d7abf3bd",
+   "file": "BtB2024_DarkSecretsOfAbydos.json",
+   "name": "BtB2024 - Dark Secrets of Abydos",
+   "scriptSHA1": "00cf68d6d3c77786a936508a649ddadf5956577e",
+   "userDirectory": "BtB2024_DarkSecretsOfAbydos"
+  },
+  {
+   "authors": "Mr XY",
+   "date": "01/07/2024",
+   "exe": "tomb4.exe",
+   "exeSHA1": "458e149404a16d83d6a42a9cabbf6769d7abf3bd",
+   "file": "BtB2024_GoddessOfTime.json",
+   "name": "BtB2024 - Goddess of Time",
+   "scriptSHA1": "2a7546b2da831b22a96d95cc7b5828ddc577b2e4",
+   "userDirectory": "BtB2024_GoddessOfTime"
+  },
+  {
+   "authors": "abbath81",
+   "date": "01/07/2024",
+   "exe": "tomb4.exe",
+   "exeSHA1": "458e149404a16d83d6a42a9cabbf6769d7abf3bd",
+   "file": "BtB2024_MysteryOfTheDarkPyramid.json",
+   "name": "BtB2024 - Mystery of the Dark Pyramid",
+   "scriptSHA1": "68803589fb90e017938689a04aeceb674f4d43f4",
+   "userDirectory": "BtB2024_MysteryOfTheDarkPyramid"
+  },
+  {
+   "authors": "Mikki",
+   "date": "01/07/2024",
+   "exe": "tomb4.exe",
+   "exeSHA1": "458e149404a16d83d6a42a9cabbf6769d7abf3bd",
+   "file": "BtB2024_TheSecretOfTheSphinx.json",
+   "name": "BtB2024 - The Secret of the Sphinx",
+   "scriptSHA1": "48456ef7b55b26eaafc3c99a8ce703de0791efb4",
+   "userDirectory": "BtB2024_TheSecretOfTheSphinx"
+  },
+  {
+   "authors": "Die Basis",
+   "date": "01/07/2024",
+   "exe": "tomb4.exe",
+   "exeSHA1": "458e149404a16d83d6a42a9cabbf6769d7abf3bd",
+   "file": "BtB2024_MagicAmuletOfBastet.json",
+   "name": "BtB2024 - Magic Amulet of Bastet",
+   "scriptSHA1": "2e18379387d941aae124dd840cefbc587d04896f",
+   "userDirectory": "BtB2024_MagicAmuletOfBastet"
+  },
+  {
+   "authors": "shabaobab",
+   "date": "01/07/2024",
+   "exe": "tomb4.exe",
+   "exeSHA1": "458e149404a16d83d6a42a9cabbf6769d7abf3bd",
+   "file": "BtB2024_BeyondTheFallsOfWadiElRayan.json",
+   "name": "BtB2024 - Beyond the Falls of Wadi El-Rayan",
+   "scriptSHA1": "31a6b748a3d9c44fd4c5304e48aeef8a50045f34",
+   "userDirectory": "BtB2024_BeyondTheFallsOfWadiElRayan"
+  },
+  {
+   "authors": "DHermogenes",
+   "date": "01/07/2024",
+   "exe": "tomb4.exe",
+   "exeSHA1": "458e149404a16d83d6a42a9cabbf6769d7abf3bd",
+   "file": "BtB2024_AshesBeyondTime.json",
+   "name": "BtB2024 - Ashes beyond Time",
+   "scriptSHA1": "01fee6a6ca727cae765875cb15e73a466b7df671",
+   "userDirectory": "BtB2024_AshesBeyondTime"
+  },
+  {
+   "authors": "JimmyBeon",
+   "date": "01/07/2024",
+   "exe": "tomb4.exe",
+   "exeSHA1": "458e149404a16d83d6a42a9cabbf6769d7abf3bd",
+   "file": "BtB2024_LegendOfTheLionPrince.json",
+   "name": "BtB2024 - Legend of the Lion Prince",
+   "scriptSHA1": "f34f03424408d0cfd8c5a6003e8d672b654fcb13",
+   "userDirectory": "BtB2024_LegendOfTheLionPrince"
+  },
+  {
+   "authors": "Loch",
+   "date": "01/07/2024",
+   "exe": "tomb4.exe",
+   "exeSHA1": "458e149404a16d83d6a42a9cabbf6769d7abf3bd",
+   "file": "BtB2024_PeakPyramid.json",
+   "name": "BtB2024 - Peak Pyramid",
+   "scriptSHA1": "8633ce90b09e39a920edd32685e2f5804b4b7834",
+   "userDirectory": "BtB2024_PeakPyramid"
+  },
+  {
+   "authors": "LOTRKingluis",
+   "date": "01/07/2024",
+   "exe": "tomb4.exe",
+   "exeSHA1": "458e149404a16d83d6a42a9cabbf6769d7abf3bd",
+   "file": "BtB2024_GardensOfAsh.json",
+   "name": "BtB2024 - Gardens of Ash",
+   "scriptSHA1": "c2d9051d26df02d17e1f3e2731596f8ca2ae982c",
+   "userDirectory": "BtB2024_GardensOfAsh"
+  },
+  {
+   "authors": "JoeArruffo",
+   "date": "01/07/2024",
+   "exe": "tomb4.exe",
+   "exeSHA1": "458e149404a16d83d6a42a9cabbf6769d7abf3bd",
+   "file": "BtB2024_TempleOfAmonRat.json",
+   "name": "BtB2024 - Temple of Amon-Rat",
+   "scriptSHA1": "655b8b084f0f52a43e949c08367b27c7a989690a",
+   "userDirectory": "BtB2024_TempleOfAmonRat"
+  },
+  {
+   "authors": "PedroCroft_",
+   "date": "01/07/2024",
+   "exe": "tomb4.exe",
+   "exeSHA1": "458e149404a16d83d6a42a9cabbf6769d7abf3bd",
+   "file": "BtB2024_TheTaleOfHatshepsut.json",
+   "name": "BtB2024 - The Tale Of Hatshepsut",
+   "scriptSHA1": "aa486ca8cedf7c787ac73584d73b56d8073e8c64",
+   "userDirectory": "BtB2024_TheTaleOfHatshepsut"
+  },
+  {
+   "authors": "illyaine",
+   "date": "01/07/2024",
+   "exe": "tomb4.exe",
+   "exeSHA1": "458e149404a16d83d6a42a9cabbf6769d7abf3bd",
+   "file": "BtB2024_MoonlightTemple.json",
+   "name": "BtB2024 - Moonlight Temple",
+   "scriptSHA1": "421f9235fa1dfd9c5fb5fb4e59ae0041d158a81b",
+   "userDirectory": "BtB2024_MoonlightTemple"
+  },
+  {
+   "authors": "Nina Croft",
+   "date": "01/07/2024",
+   "exe": "tomb4.exe",
+   "exeSHA1": "458e149404a16d83d6a42a9cabbf6769d7abf3bd",
+   "file": "BtB2024_ChallengeOfTheHighpriest.json",
+   "name": "BtB2024 - Challenge of the Highpriest",
+   "scriptSHA1": "9766aeb48704fc867d2e0a7179784d01b3357117",
+   "userDirectory": "BtB2024_ChallengeOfTheHighpriest"
+  },
+  {
+   "authors": "PhryneCroft",
+   "date": "01/07/2024",
+   "exe": "tomb4.exe",
+   "exeSHA1": "458e149404a16d83d6a42a9cabbf6769d7abf3bd",
+   "file": "BtB2024_ALegacyFromThePast.json",
+   "name": "BtB2024 - A Legacy from the Past",
+   "scriptSHA1": "0faa6199a7b5fcca02c77b1f465c751de280d0dd",
+   "userDirectory": "BtB2024_ALegacyFromThePast"
+  },
+  {
+   "authors": "Clara, Masha, Sponge",
+   "date": "01/08/2011",
+   "exe": "tomb4.exe",
+   "exeSHA1": "a7e0a35899a4cd05157f586cfb9bfec235b78bf4",
+   "file": "CMS-Jerusalem-Project.json",
+   "name": "The Jerusalem Project - The Cherubim are Calling",
+   "scriptSHA1": "36c7272cbae1d432a9a70a1c84019bdbbbc6c65d",
+   "userDirectory": "CMS-Jerusalem-Project"
+  },
+  {
+   "authors": "Clara, Sponge",
+   "date": "22/10/2026",
+   "exe": "tomb4.exe",
+   "exeSHA1": "9aeeb5eb2e3eb9fe1728e346f7c86ec569889c14",
+   "file": "ClaraSponge-HenschelMysteries.json",
+   "name": "Henschel Mysteries",
+   "scriptSHA1": "719970c1101ebdc8ae6fffc596a9f4034e767c89",
+   "userDirectory": "ClaraSponge-HenschelMysteries"
+  },
+  {
+   "authors": "Clara, Sponge",
+   "date": "22/12/2010",
+   "exe": "tomb4.exe",
+   "exeSHA1": "ed512c7b14abd93657ba0f798d17d331685f6382",
+   "file": "ClaraSponge-WesselysLastWill.json",
+   "name": "The Jerusalem Project - Prologue: Wessely's Last Will",
+   "scriptSHA1": "766d641cb5568887cf2103d836da658544a2b81a",
+   "userDirectory": "ClaraSponge-WesselysLastWill"
+  },
+  {
+   "authors": "Cowboy",
+   "date": "21/04/2024",
+   "exe": "tomb4.exe",
+   "exeSHA1": "458e149404a16d83d6a42a9cabbf6769d7abf3bd",
+   "file": "Cowboy-LairOfTheMonkeyKing.json",
+   "name": "Lair of the Monkey King",
+   "scriptSHA1": "fb0bf47a999f04bbfb5672d804c0c42c82403fb4",
+   "userDirectory": "Cowboy-LairOfTheMonkeyKing"
+  },
+  {
+   "authors": "OverRaider",
+   "date": "30/11/2020",
+   "exe": "tomb4.exe",
+   "exeSHA1": "512b4575ed9137c1a3c9cd05a5cc930d5fa1a6c8",
+   "file": "OverRaider-ShadowOfDarkness.json",
+   "name": "Shadow of Darkness",
+   "scriptSHA1": "fd4f1f8b76b1604e24289a0081d133dcbe96d22f",
+   "userDirectory": "OverRaider-ShadowOfDarkness"
+  },
+  {
+   "authors": "911",
+   "date": "08/06/2024",
+   "exe": "tomb4.exe",
+   "exeSHA1": "458e149404a16d83d6a42a9cabbf6769d7abf3bd",
+   "file": "TheCursedConundrum.json",
+   "name": "The Cursed Conundrum",
+   "scriptSHA1": "0d082de1a7162a7149eed36b618a798f48a0467c",
+   "userDirectory": "TheCursedConundrum"
+  },
+  {
+   "authors": "Thibault Chatelus",
+   "date": "09/06/2008",
+   "exe": "Gold.exe",
+   "exeSHA1": "932fe754f838f636f552ddfa7b7c47f93d836062",
+   "file": "The_Quest_of_Gold.json",
+   "name": "The Quest of Gold",
+   "scriptSHA1": "51b762d1c19b7490af747fef54c3bd261b5de1b8",
+   "userDirectory": "The_Quest_of_Gold"
+  },
+  {
+   "authors": "Thor2010",
+   "date": "04/05/2026",
+   "exe": "tomb4.exe",
+   "exeSHA1": "458e149404a16d83d6a42a9cabbf6769d7abf3bd",
+   "file": "Thor2010-SecretsOfCleopatrasTomb.json",
+   "name": "TR Advent Calendar 2025 - Secrets of Cleopatra's Tomb",
+   "scriptSHA1": "af114599ba9c34395acf25f28cbc991e5ad4051f",
+   "userDirectory": "Thor2010-SecretsOfCleopatrasTomb"
+  },
+  {
+   "authors": "AgentXP",
+   "date": "03/04/2026",
+   "exe": "tomb4.exe",
+   "exeSHA1": "a6f9cdcf6a1359048c495728661e75d1273089d7",
+   "file": "AgentXP-aet26_EasterGardens.json",
+   "name": "Easter Gardens",
+   "scriptSHA1": "53fa774a14ad296c6196cc36e9e2d6fa0335efa8",
+   "userDirectory": "AgentXP-aet26_EasterGardens"
+  },
+  {
+   "authors": "BradTRe",
+   "date": "20/12/2024",
+   "exe": "tomb4.exe",
+   "exeSHA1": "f39ea687edaf66c6b8e08d5827f6f7f0cb68e36d",
+   "file": "BradTRe-AnotherBloodyChristmas.json",
+   "name": "TR Advent Calendar 2024 - Another Bloody Christmas",
+   "scriptSHA1": "93dfea59ef062a1104111a4ecd677e052e9974cd",
+   "userDirectory": "BradTRe-AnotherBloodyChristmas"
+  },
+  {
+   "authors": "Delca",
+   "date": "10/05/2021",
+   "exe": "tomb4.exe",
+   "exeSHA1": "458e149404a16d83d6a42a9cabbf6769d7abf3bd",
+   "file": "Delca-LouvreGalleries.json",
+   "name": "Louvre Galleries (Demo)",
+   "scriptSHA1": "6c256fc2ec33553b6956c80fd586b34d3f06cf58",
+   "userDirectory": "Delca-LouvreGalleries"
+  },
+  {
+   "authors": "Delca",
+   "date": "25/03/2023",
+   "exe": "tomb4.exe",
+   "exeSHA1": "9edc0ebd36cac701004fca349821c7ecbbc204a8",
+   "file": "Delca_KittenAdventureUltimateMeow.json",
+   "name": "Kitten Adventure: Ultimate Meow!",
+   "scriptSHA1": "436b1f35e534d6933ef20991c16f9ab3fac2f495",
+   "userDirectory": "Delca_KittenAdventureUltimateMeow"
+  },
+  {
+   "authors": "Loch",
+   "date": "30/08/2021",
+   "exe": "tomb4.exe",
+   "exeSHA1": "458e149404a16d83d6a42a9cabbf6769d7abf3bd",
+   "file": "Loch-Movement_At_The_Monastery_V1.2.json",
+   "name": "Movement at the Monastery",
+   "scriptSHA1": "b563d56664bb032323788fd9180f6d948e85c88d",
+   "userDirectory": "Loch-Movement_At_The_Monastery_V1.2"
+  },
+  {
+   "authors": "Rene Brooymans",
+   "date": "19/10/2002",
+   "exe": "tomb4.exe",
+   "exeSHA1": "d6d39e23623955cd4d29d6ff7789e4419cdbf4a2",
+   "file": "ReneBroymans-SanctuaryOfWaterIceAndFire.json",
+   "name": "Sanctuary Of Water Ice And Fire",
+   "scriptSHA1": "dc730ee04a9b44e33370ae58d78eecd3d9fcca01",
+   "userDirectory": "ReneBroymans-SanctuaryOfWaterIceAndFire"
+  },
+  {
+   "authors": "Richard Lawther, Titak",
+   "date": "19/04/2005",
+   "exe": "tomb4.exe",
+   "exeSHA1": "c466e9e783fdcacf497c1220bbf4177c98e46bb4",
+   "file": "RichardLawtherTitiaDrenth-PlainOfJars.json",
+   "name": "Underworld UB3 - The Plain of Jars",
+   "scriptSHA1": "edccfe6f5a2309aab1f769a80a0fac70085c3170",
+   "userDirectory": "RichardLawtherTitiaDrenth-PlainOfJars"
+  },
+  {
+   "authors": "BradTRe",
+   "date": "12/06/2021",
+   "exe": "tomb4.exe",
+   "exeSHA1": "31ed373e2775e48725a38633103aa143475b5faf",
+   "file": "TRBiohazard.json",
+   "name": "Tomb Raider - Biohazard",
+   "scriptSHA1": "ab19974def742621ad1b8d9897b640a3c082d28a",
+   "userDirectory": "TRBiohazard"
+  },
+  {
+   "authors": "GMac, Titak, Cowboy, EssGee",
+   "date": "29/10/2012",
+   "exe": "tomb4.exe",
+   "exeSHA1": "4c60d2c866e4a3e17e0bda26114f32058444321e",
+   "file": "TheTeam-CoyoteCreek2.json",
+   "name": "Coyote Creek 2",
+   "scriptSHA1": "561b303d03b197ea2e61b8ec371b35d96d6aaac0",
+   "userDirectory": "TheTeam-CoyoteCreek2"
+  },
+  {
+   "authors": "Titak",
+   "date": "03/02/2008",
+   "exe": "Tomb4.exe",
+   "exeSHA1": "313b41e5f40c7948d68b3ba9bf1d045263c65a92",
+   "file": "Titak-HimalayanMysteries.json",
+   "name": "Himalayan Mysteries - Full Version",
+   "scriptSHA1": "913576a60e46606782e343f460291aed04c0fedf",
+   "userDirectory": "Titak-HimalayanMysteries"
+  },
+  {
+   "authors": "Titak",
+   "date": "24/12/2011",
+   "exe": "tomb4.exe",
+   "exeSHA1": "3b62b694564f8953c63f4e4c20226ccde7dbd60d",
+   "file": "Titak-MistsOfAvalon-final.json",
+   "name": "Mist of Avalon - First Clues",
+   "scriptSHA1": "1d2bcf75c6a003942f72c09b0f5f18ea3dc5838c",
+   "userDirectory": "Titak-MistsOfAvalon-final"
+  },
+  {
+   "authors": "vinraider",
+   "date": "22/12/2016",
+   "exe": "tomb4.exe",
+   "exeSHA1": "bdd878588577b9695c56f02a4dd17574f61c72fb",
+   "file": "vinraider-TRRequiem.json",
+   "name": "Tomb Raider Requiem",
+   "scriptSHA1": "61cd724cec0675eaa3e9bc3f233539f724aef11f",
+   "userDirectory": "vinraider-TRRequiem"
+  }
+ ],
+ "version": 1
+}

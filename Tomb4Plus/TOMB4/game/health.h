@@ -4,6 +4,8 @@
 int32_t FlashIt();
 void DrawGameInfo(int32_t timed);
 void DrawHealthBar(int32_t flash_state);
+void DrawNGDamageBar(int32_t flash_state);
+void DrawNGColdBar(int32_t flash_state);
 void DrawAirBar(int32_t flash_state);
 void InitialisePickUpDisplay();
 void DrawPickups();

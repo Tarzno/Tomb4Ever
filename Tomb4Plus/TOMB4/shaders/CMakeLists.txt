@@ -14,8 +14,11 @@ if(WIN32)
     message(STATUS "Building shaders for Windows (DX11, SPIR-V, GLSL)")
 elseif(APPLE)
     set(SHADER_PLATFORM "osx")
-    set(ENABLED_BACKENDS "METAL;SPIRV")
-    message(STATUS "Building shaders for macOS (Metal, SPIR-V)")
+    # SPIR-V is only used by the Vulkan renderer, which is not used on macOS
+    # (bgfx runs Metal there). The spirv profile also fails to compile with the
+    # bundled shader headers, so only build Metal shaders.
+    set(ENABLED_BACKENDS "METAL")
+    message(STATUS "Building shaders for macOS (Metal)")
 else()
     set(SHADER_PLATFORM "linux")
     set(ENABLED_BACKENDS "SPIRV;GLSL")

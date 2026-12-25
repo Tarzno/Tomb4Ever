@@ -10,6 +10,9 @@
 #include "rope.h"
 #include "../specific/audio.h"
 #include "lara.h"
+#include "trng/trng_akyvmix.h"
+#include "trng/trng_chocolatefanflaresfx.h"
+#include "trng/trng_cutscene_actor.h"
 #include "larasurf.h"
 #include "../specific/3dmath.h"
 #include "spotcam.h"
@@ -25,6 +28,10 @@
 
 #include "trng/trng.h"
 #include "trng/trng_flipeffect.h"
+#include "trng/trng_flep_patches.h"
+#include "trng/trng_flep_triggers.h"
+#include "trng/trng_script_parser.h"
+#include "trep/furr.h"
 #include "../tomb4/mod_config.h"
 #include "../tomb4/tomb4plus/t4plus_objects.h"
 #include "../tomb4/tomb4plus/t4plus_environment.h"
@@ -34,17 +41,23 @@ COLL_INFO mycoll;
 static COLL_INFO* lara_coll = &mycoll;
 
 void LaraCheatyBits() {
-	if (!tomb4.cheats)
+	// T4P_DEBUG_GIVE_TESTGEAR forces the "give all weapons/ammo/lasersight" cheat
+	// without cheats enabled or the STUF key combo held - used to populate the
+	// inventory (crossbow/revolver/grenade + all ammo + lasersight) for headless
+	// combine / choose-ammo testing of the ClassicInventory ring.
+	bool force_gear = T4P_GETENV("T4P_DEBUG_GIVE_TESTGEAR") != nullptr;
+	if (!tomb4.cheats && !force_gear)
 		return;
 
 #ifdef DEBUG
-	if (keymap[convert_tomb_keycode_to_sdl_scancode(T4P_KEY_F1)])
+	if (force_gear || keymap[convert_tomb_keycode_to_sdl_scancode(T4P_KEY_F1)])
 #else
 	if (
+	    force_gear || (
 	    keymap[convert_tomb_keycode_to_sdl_scancode(T4P_KEY_S)] &&
 	    keymap[convert_tomb_keycode_to_sdl_scancode(T4P_KEY_T)] &&
 	    keymap[convert_tomb_keycode_to_sdl_scancode(T4P_KEY_U)] &&
-	    keymap[convert_tomb_keycode_to_sdl_scancode(T4P_KEY_F)])
+	    keymap[convert_tomb_keycode_to_sdl_scancode(T4P_KEY_F)]))
 #endif
 	{
 		lara.num_large_medipack = -1;
@@ -91,6 +104,12 @@ void LaraCheatyBits() {
 		if (lara.vehicle != NO_ITEM)
 			return;
 
+		// AkyVMix01 flipeffect 519 lets a level disable the flycheat. A run
+		// already in flycheat keeps flying (the plugin's own notes say so);
+		// this only blocks STARTING it.
+		if (!NGAkyVMix01IsFlyCheatEnabled() && lara.water_status != LW_FLYCHEAT)
+			return;
+
 		lara_item->pos.y_pos -= HALF_CLICK_SIZE;
 
 		if (lara.water_status != LW_FLYCHEAT) {
@@ -101,7 +120,7 @@ void LaraCheatyBits() {
 			lara_item->goal_anim_state = AS_SWIM;
 			lara_item->gravity_status = 0;
 			lara_item->pos.x_rot = 0;
-			lara.air = DEFAULT_LARA_MAX_OXYGEN;
+			lara.air = NGFlepExePatches()->lara_air_max;
 			lara.death_count = 0;
 			lara.torso_y_rot = 0;
 			lara.torso_x_rot = 0;
@@ -232,13 +251,9 @@ void AnimateLara(ITEM_INFO* item) {
 			for (int32_t i = anim->number_commands; i > 0; i--) {
 				switch (*cmd++) {
 					case ACMD_SETPOS:
-						// TRNG
-						if (NGIsUsingNGAnimCommands()) {
-							uint8_t command_id = (cmd[0] & 0xff00) >> 8;
-							if (command_id == 0xa0) {
-								cmd += 3;
-								break;
-							}
+						if (NGAnimCommandIsTrigger(cmd)) {   // TRNG
+							cmd += 3;
+							break;
 						}
 
 						TranslateItem(item, cmd[0], cmd[1], cmd[2]);
@@ -265,8 +280,13 @@ void AnimateLara(ITEM_INFO* item) {
 
 					case ACMD_FREEHANDS:
 
-						if (lara.gun_status != LG_FLARE)
+						// FLEP 0x4307D4: not while heading back into a crawl (crawl pickup).
+						if (lara.gun_status != LG_FLARE &&
+						        !(item->goal_anim_state == AS_ALL4S && NGFlepExePatches()->freehands_keep_in_crawl)) {
+							// Guns out: put away at once (log 1183, effects.cpp).
+							LaraHolsterDrawnWeaponsAtOnce("animation command FREEHANDS");
 							lara.gun_status = LG_NO_ARMS;
+						}
 
 						break;
 
@@ -280,6 +300,7 @@ void AnimateLara(ITEM_INFO* item) {
 
 		item->anim_number = anim->jump_anim_num;
 		item->frame_number = anim->jump_frame_num;
+		NGFitLinkedFrame(item);   // flipeffect 393 (log 1241)
 		anim = &anims[item->anim_number];
 		item->current_anim_state = anim->current_anim_state;
 	}
@@ -290,16 +311,13 @@ void AnimateLara(ITEM_INFO* item) {
 		for (int32_t i = anim->number_commands; i > 0; i--) {
 			switch (*cmd++) {
 				case ACMD_SETPOS: {
-					int32_t offset_frame = item->frame_number - anim->frame_base;
-
-					// TRNG
-					if (NGIsUsingNGAnimCommands()) {
-						uint8_t command_frame = (cmd[0] & 0xff);
-						uint8_t command_id = (cmd[0] & 0xff00) >> 8;
-						if (command_id == 0xa0 && (offset_frame == command_frame || command_frame == 0xff)) {
-							NGExecuteFlipEffect(0, cmd[1], cmd[2], SCANF_ANIM_COMMAND);
-						}
+					if (NGAnimCommandIsTrigger(cmd)) {   // TRNG
+						const uint32_t swaps = NGAnimSwapSerial();
+						NGRunAnimCommandTrigger(item, cmd, item->frame_number - anim->frame_base);
+						if (swaps != NGAnimSwapSerial())   // it exchanged animations (log 1241): the item went with its own
+							anim = &anims[item->anim_number];
 					}
+
 					cmd += 3;
 					break;
 				}
@@ -317,8 +335,23 @@ void AnimateLara(ITEM_INFO* item) {
 					if (item->frame_number == cmd[0]) {
 						type = cmd[1] & 0xC000;
 
-						if (type == SFX_LANDANDWATER || (type == SFX_LANDONLY && (lara.water_surface_dist >= 0 || lara.water_surface_dist == NO_HEIGHT)) ||
-						        (type == SFX_WATERONLY && lara.water_surface_dist < 0 && lara.water_surface_dist != NO_HEIGHT && !T4PlusIsRoomSwamp(&room[item->room_number])))
+						// Customize=CUST_DISABLE_MISSING_SOUNDS: no sound 62 from the pickup animation (log 802).
+						const bool missing_pickup_sound = NGDisableMissingSounds() && (cmd[1] & 0x3FFF) == 62 && item->anim_number == 135;
+
+						// Swamp. TRNG's patch 0x23 drops exactly two samples, 18 and
+						// 33 (the wade and the water foot step), whatever their
+						// land / water type, while Lara's FOOT is in a swamp room
+						// (NGLaraFeetInQuicksand) - and leaves every other
+						// sound alone. Upstream dropped every water-only sound
+						// while her ROOM was swamp; a non-TRNG game keeps that
+						// (log 835).
+						const int32_t sfx_id = cmd[1] & 0x3FFF;
+						const bool swamp_mute = ng_script_is_trng ? ((sfx_id == 18 || sfx_id == 33) && NGLaraFeetInQuicksand())
+						                                          : (type == SFX_WATERONLY && T4PlusIsRoomSwamp(&room[item->room_number]));
+
+						if (!missing_pickup_sound && !swamp_mute &&
+						        (type == SFX_LANDANDWATER || (type == SFX_LANDONLY && (lara.water_surface_dist >= 0 || lara.water_surface_dist == NO_HEIGHT)) ||
+						        (type == SFX_WATERONLY && lara.water_surface_dist < 0 && lara.water_surface_dist != NO_HEIGHT)))
 							SoundEffect(cmd[1] & 0x3FFF, &item->pos, SFX_ALWAYS);
 					}
 
@@ -329,7 +362,14 @@ void AnimateLara(ITEM_INFO* item) {
 
 					if (item->frame_number == *cmd) {
 						FXType = cmd[1] & 0xC000;
-						effect_routines[cmd[1] & 0x3FFF](item);
+						// A FURR game (TREP; AoD Redux, Himalayan Mysteries) runs the
+						// routine of the COMMAND's number here (exe 0x4308DC /
+						// 0x449563 -> table 0xC12F44); void_effect would run the
+						// trigger's running effect instead (log 785).
+						if (!ng_script_is_trng && (cmd[1] & 0x3FFF) >= FIRST_FURR_FLIPEFFECT && (cmd[1] & 0x3FFF) < LAST_FURR_FLIPEFFECT)
+							furr_run_from_animation(cmd[1] & 0x3FFF);
+						else if ((cmd[1] & 0x3FFF) < num_effect_routines)
+							effect_routines[cmd[1] & 0x3FFF](item);
 					}
 
 					cmd += 2;
@@ -338,8 +378,13 @@ void AnimateLara(ITEM_INFO* item) {
 		}
 	}
 
+	NGDebugInjectAnimCommand(item);   // T4P_DEBUG_ANIM_COMMAND (log 1190)
+
 	if (item->gravity_status) {
-		if (lara.water_status == LW_WADE && T4PlusIsRoomSwamp(&room[item->room_number])) {
+		// TRNG's patch 0x25 asks for the swamp room alone - no "wading" test
+		// (patch 0x24, the branch below, has one). A fall into a swamp is
+		// braked from the first frame in the room (log 835).
+		if ((ng_script_is_trng || lara.water_status == LW_WADE) && T4PlusIsRoomSwamp(&room[item->room_number])) {
 			item->speed -= item->speed >> 3;
 
 			if (abs(item->speed) < 8) {
@@ -392,6 +437,9 @@ void LaraControl(int16_t item_number) {
 	int32_t wh, wd, hfw, room_water_state;
 
 	l = lara_item;
+	NGFlepElectricControl();   // FlexiblePatcher's electricity on Lara, its hook on the routine's first instruction (log 1311)
+	// (TRNG's still-collision frame start moved to ControlPhase's pass head,
+	// where the DLL's 0x1007b60c runs - log 969.)
 
 	if (lara.IsMoving && lara.MoveCount++ > 90) {
 		lara.IsMoving = 0;
@@ -428,13 +476,43 @@ void LaraControl(int16_t item_number) {
 
 	lara.water_surface_dist = -hfw;
 
+	// T4P_DEBUG_WATER_STATUS - the whole LaraControl water decision in one
+	// line: the room's water flags, GetWaterDepth/GetWaterHeight, the derived
+	// height-from-water, and the floor under Lara. "Why is she swimming in
+	// shallow water?" is answered by comparing hfw against the 265 / CLICK /
+	// 474 / 730 thresholds right here.
+	if (T4P_GETENV("T4P_DEBUG_WATER_STATUS")) {
+		int16_t dbg_room = l->room_number;
+		FLOOR_INFO *dbg_floor = GetFloor(l->pos.x_pos, l->pos.y_pos, l->pos.z_pos, &dbg_room);
+		int32_t dbg_h = GetHeight(dbg_floor, l->pos.x_pos, l->pos.y_pos, l->pos.z_pos);
+		int32_t dbg_c = GetCeiling(dbg_floor, l->pos.x_pos, l->pos.y_pos, l->pos.z_pos);
+		// flip_stats says whether a flipmap is currently ON, and that decides
+		// WHICH room's data `room[n]` actually holds - after FlipMap() the two
+		// rooms have swapped in place and `flipped_room` is -1 on both, so this
+		// is the only way to tell the original room from its alternate.
+		char dbg_flips[64]; int32_t dbg_used = 0; dbg_flips[0] = 0;
+		for (int32_t fi = 0; fi < MAX_FLIPMAPS; fi++) {
+			if (flip_stats[fi] && dbg_used < (int32_t)sizeof(dbg_flips) - 8)
+				dbg_used += snprintf(dbg_flips + dbg_used, sizeof(dbg_flips) - dbg_used, " %d", fi);
+		}
+		fprintf(stderr, "WATERSTATUS: gc=%u status=%d room=%d room_flags=%#x water_state=%#x "
+		        "wd=%d wh=%d hfw=%d lara_y=%d floor=%d ceiling=%d anim=%d state=%d flips_on:%s\n",
+		        (uint32_t)GlobalCounter, (int32_t)lara.water_status, (int32_t)l->room_number,
+		        (uint32_t)room[l->room_number].flags, (uint32_t)room_water_state,
+		        wd, wh, hfw, l->pos.y_pos, dbg_h, dbg_c,
+		        l->anim_number, l->current_anim_state, dbg_flips[0] ? dbg_flips : " none");
+		fflush(stderr);
+	}
+
 	if (lara.vehicle == NO_ITEM) {
 		WadeSplash(l, wh, wd);
 
 		switch (lara.water_status) {
 			case LW_ABOVE_WATER:
 
-				if (hfw != NO_HEIGHT && hfw >= 265) {
+				// The exe compares with one click (0x42FF44 `cmp edi,100h; jl`,
+				// stock and TRNG's patch 0x84 alike); upstream had 265 (log 835).
+				if (hfw != NO_HEIGHT && hfw >= CLICK_SIZE) {
 					if (wd <= 474 || room_water_state & ROOM_SWAMP) {
 						if (hfw > CLICK_SIZE) {
 							lara.water_status = LW_WADE;
@@ -451,8 +529,13 @@ void LaraControl(int16_t item_number) {
 								lara_item->goal_anim_state = AS_WADE;
 							}
 						}
+
+						// TRNG's patch 0x85 leaves the switch from every exit of
+						// the wade entry; tomb4 fell into the wade case (log 835).
+						if (ng_script_is_trng)
+							break;
 					} else if (room_water_state) {
-						lara.air = DEFAULT_LARA_MAX_OXYGEN;
+						lara.air = NGFlepExePatches()->lara_air_max;
 						lara.water_status = LW_UNDERWATER;
 						l->gravity_status = 0;
 						l->pos.y_pos += 100;
@@ -484,6 +567,12 @@ void LaraControl(int16_t item_number) {
 						lara.head_y_rot = 0;
 						Splash(l);
 					}
+					else if (ng_script_is_trng) {
+						// TRNG's patch 0x84: deep, and the room is neither water
+						// nor swamp -> out. tomb4 fell into the wade case, which
+						// could put her on the "surface" of an air room.
+						break;
+					}
 				} else
 					break;
 				// OG bug, needed for certain custom levels.
@@ -494,7 +583,10 @@ void LaraControl(int16_t item_number) {
 			case LW_WADE:
 				camera.target_elevation = -DEGREES_TO_ROTATION(22);
 
-				if (hfw <= CLICK_SIZE) {
+				// The exe leaves wading only BELOW one click (0x43007F `cmp
+				// edi,100h; jge`); FLEP's "Fix hysteresis in one click deep
+				// water" makes it `jg`, i.e. at exactly one click too (log 739).
+				if (NGFlepExePatches()->wade_exit_at_one_click ? hfw <= CLICK_SIZE : hfw < CLICK_SIZE) {
 					lara.water_status = LW_ABOVE_WATER;
 
 					if (l->current_anim_state == AS_WADE)
@@ -542,6 +634,13 @@ void LaraControl(int16_t item_number) {
 					lara.torso_y_rot = 0;
 					lara.head_x_rot = 0;
 					lara.head_y_rot = 0;
+
+					// TRNG's patch 0x89 (exe 0x430189): Lara's room is swamp by
+					// now - only after the dive above moved her this frame - so
+					// she is not on a surface (log 835).
+					if (ng_script_is_trng && T4PlusIsRoomSwamp(&room[l->room_number]))
+						lara.water_status = LW_ABOVE_WATER;
+
 					UpdateLaraRoom(l, 0);
 				}
 
@@ -552,7 +651,7 @@ void LaraControl(int16_t item_number) {
 				if (!room_water_state) {
 					if (wd != NO_HEIGHT && abs(hfw) < CLICK_SIZE) {
 						lara.water_status = LW_SURFACE;
-						l->pos.y_pos = wh;
+						l->pos.y_pos += 1 - hfw;   // 0x43028F (log 1055)
 						l->anim_number = 114;
 						l->frame_number = anims[114].frame_base;
 						l->current_anim_state = AS_SURFTREAD;
@@ -566,7 +665,9 @@ void LaraControl(int16_t item_number) {
 						lara.head_x_rot = 0;
 						lara.head_y_rot = 0;
 						UpdateLaraRoom(l, -(LARA_STANDARD_HEIGHT / 2));
-						if (!get_game_mod_level_lara_info(gfCurrentLevel)->disable_hardcoded_breath_sound)
+						// FLEP 0x43031A NOPs this call.
+						if (!get_game_mod_level_lara_info(gfCurrentLevel)->disable_hardcoded_breath_sound &&
+						        !NGFlepExePatches()->no_surfacing_breath)
 							SoundEffect(SFX_LARA_BREATH, &l->pos, SFX_ALWAYS);
 					} else {
 						lara.water_status = LW_ABOVE_WATER;
@@ -621,16 +722,23 @@ void LaraControl(int16_t item_number) {
 		}
 	}
 
-	if (tomb4.reverb == REVERB_LARA_ROOM)
-		S_SetReverbType(room[l->room_number].ReverbType);
-	else
-		S_SetReverbType(room[camera.pos.room_number].ReverbType);
+	S_SetReverbType(room[camera.pos.room_number].ReverbType);
 
 	if (l->hit_points <= 0) {
 		l->hit_points = -1;
 
-		if (!lara.death_count)
-			S_CDStop();
+		if (!lara.death_count) {
+			// TRNG (patch 0x6d over 0x4303C8, DLL 0x100d5df4): the music of
+			// both channels fades out over the long length (log 940).
+			if (S_NGMusicFades())
+				S_NGMusicStop(-1);
+			else
+				S_CDStop();
+		}
+
+		// TREP's music winds down like a stopping record (exe 0x4303D6, every
+		// frame she is dead; log 837). Nothing in any other game.
+		S_TrepMusicDeathSlide();
 
 		lara.death_count++;
 
@@ -644,7 +752,10 @@ void LaraControl(int16_t item_number) {
 		case LW_ABOVE_WATER:
 		case LW_WADE:
 
-			if (room[lara_item->room_number].flags & ROOM_SWAMP && lara.water_surface_dist < -775) {
+			// Drowning in a swamp: deeper than 710 in TRNG (patch 0x22,
+			// `ALTEZZA_ACQUA -710 ; era -775` in the SDK header; -710 in every
+			// installed DLL build); 775 is Tomb Raider 3's, kept for the rest.
+			if (T4PlusIsRoomSwamp(&room[lara_item->room_number]) && lara.water_surface_dist < (ng_script_is_trng ? -710 : -775)) {
 				if (lara_item->hit_points >= 0) {
 					lara.air -= 6;
 
@@ -654,7 +765,7 @@ void LaraControl(int16_t item_number) {
 					}
 				}
 			} else if (lara.vehicle == NO_ITEM) {
-				lara.air = DEFAULT_LARA_MAX_OXYGEN;
+				lara.air = NGFlepExePatches()->lara_air_max;
 			}
 
 			LaraAboveWater(l, lara_coll);
@@ -664,12 +775,12 @@ void LaraControl(int16_t item_number) {
 
 			if (l->hit_points >= 0) {
 				// NGLE
-				if (!NGLaraHasInfiniteAir()) {
+				if (!NGLaraHasInfiniteAir() && !(gfLevelFlags & NGFlepExePatches()->lara_air_exempt_level_flag)) {
 					lara.air--;
 
 					if (lara.air < 0) {
 						lara.air = -1;
-						l->hit_points -= 5;
+						l->hit_points -= NGFlepExePatches()->no_air_drain;   // 5 (0x430450, log 745)
 					}
 				}
 			}
@@ -680,10 +791,11 @@ void LaraControl(int16_t item_number) {
 		case LW_SURFACE:
 
 			if (l->hit_points >= 0) {
-				lara.air += 10;
+				const NG_FLEP_EXE_PATCHES *flep = NGFlepExePatches();
+				lara.air += flep->lara_air_refill;
 
-				if (lara.air > DEFAULT_LARA_MAX_OXYGEN)
-					lara.air = DEFAULT_LARA_MAX_OXYGEN;
+				if (lara.air > flep->lara_air_max)
+					lara.air = flep->lara_air_max;
 			}
 
 			LaraSurface(l, lara_coll);
@@ -695,4 +807,9 @@ void LaraControl(int16_t item_number) {
 	}
 
 	savegame.Game.Distance += phd_sqrt(SQUARE(l->pos.x_pos - oldx) + SQUARE(l->pos.y_pos - oldy) + SQUARE(l->pos.z_pos - oldz));
+
+	// Plugin_ChocolateFanFlareSFX's CB_LARA_CONTROL: an add-on hook (see
+	// trng_chocolatefanflaresfx.h), so it runs after Lara's own control above,
+	// not instead of it. No-op unless the current level declares the plugin.
+	NGChocolateFanFlareSFXLaraControl(l);
 }

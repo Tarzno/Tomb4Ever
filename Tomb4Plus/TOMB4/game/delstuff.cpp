@@ -1,4 +1,7 @@
 #include "../tomb4/pch.h"
+#include "trng/trng_flep_weapons.h"
+#include "trng/trng_flep_patches.h"
+#include "trng/trng_flep_triggers.h"
 #include "delstuff.h"
 #include "../specific/specificfx.h"
 #include "../specific/3dmath.h"
@@ -17,6 +20,8 @@
 #include "../specific/file.h"
 #include "../specific/platform.h"
 #include "../tomb4/mod_config.h"
+#include "trng/trng.h"
+#include "../tomb4/tomb4plus/t4plus_weather.h"
 
 int16_t* GLaraShadowframe;
 float lara_matrices[180];
@@ -24,6 +29,7 @@ float lara_joint_matrices[180];
 int32_t LaraNodeAmbient[2];
 int32_t bLaraUnderWater;
 uint8_t LaraNodeUnderwater[15];
+uint8_t LaraNodeInRain[15];
 int8_t SkinVertNums[40][12];
 int8_t ScratchVertNums[40][12];
 int8_t bLaraInWater;
@@ -99,6 +105,10 @@ bool LaraHasLookTransparencySetting(int32_t current_level) {
 	} else if (tomb4.look_transparency == LOOK_TRANSPARENCY_OFF) {
 		return false;
 	} else {
+		// The game's own exe can jump over the fade (0x41D0C0: The Quest of Gold, Himalayan
+		// Mysteries - log 1086; logs 784 / 820 had read it as a mirror switch).
+		if (NGFlepExePatches()->look_fade_off)
+			return false;
 		MOD_LEVEL_LARA_INFO* lara_info = get_game_mod_level_lara_info(current_level);
 		return lara_info->use_look_transparency;
 	}
@@ -114,6 +124,7 @@ void DrawLara(ITEM_INFO* item, bool mirror) {
 	int32_t top, bottom, left, right, dx, dy, dz, dist, stash, xRot;
 	static int32_t a = 255;
 
+	NGFlepElectricDraw();   // FlexiblePatcher's hook on the routine's first instruction (log 1311)
 	top = phd_top;
 	bottom = phd_bottom;
 	left = phd_left;
@@ -128,8 +139,16 @@ void DrawLara(ITEM_INFO* item, bool mirror) {
 	if (lara.vehicle == NO_ITEM)
 		S_PrintShadow(obj->shadow_size, GLaraShadowframe, item);
 
-	if (LaraHasLookTransparencySetting(gfCurrentLevel)) {
-		if (input & IN_LOOK) {
+	// TRNG's transparency of Lara (patch 0x59 at 0x41D0B8, log 1132): while its record runs, her look-fade value IS
+	// the record's intensity and the look is not asked; once it ends, the exe's own step below brings her back by 8 a
+	// drawn frame - whether or not the look fade is on, as there.
+	int32_t ng_intensity;
+	const bool look_setting = LaraHasLookTransparencySetting(gfCurrentLevel);
+	if (NGLaraTransparencyShown(&ng_intensity)) {
+		a = ng_intensity;
+		GlobalAlpha = a << 24;
+	} else if (look_setting || a < 255) {
+		if (look_setting && (input & IN_LOOK)) {
 			dx = lara_item->pos.x_pos - CamPos.x;
 			dy = lara_item->pos.y_pos - CamPos.y - 512;
 			dz = lara_item->pos.z_pos - CamPos.z;
@@ -155,8 +174,34 @@ void DrawLara(ITEM_INFO* item, bool mirror) {
 		}
 	}
 
+	// T4P_DEBUG_LARA_ALPHA=1: each drawn frame whose look-fade value differs from the last one's (log 1132).
+	if (T4P_GETENV("T4P_DEBUG_LARA_ALPHA")) {
+		static int32_t last_a = 255;
+		if (a != last_a) {
+			fprintf(stderr, "LARA_ALPHA: gc=%u %d -> %d (%s)%s\n", (uint32_t)GlobalCounter, last_a, a,
+			        NGLaraTransparencyShown(&ng_intensity) ? "TRNG's record" : "look fade", mirror ? " mirror" : "");
+			fflush(stderr);
+			last_a = a;
+		}
+	}
+
 	if (!mirror) {
 		CalculateObjectLightingLara();
+
+		// T4P_DEBUG_LARA_LAMPS=1: each time Lara's light is reckoned - for herself, for her double in an inverse mirror -
+		// the place, the room and every lamp that is on, with the strength its fade has reached (log 1243).
+		if (T4P_GETENV("T4P_DEBUG_LARA_LAMPS")) {
+			const ITEM_LIGHT* il = &item->il;
+			fprintf(stderr, "LARA_LAMPS: gc=%u Lara at %d,%d,%d turn %d room %d, lit at %d,%d,%d, ambient %06x, lamps", (uint32_t)GlobalCounter,
+			        item->pos.x_pos, item->pos.y_pos, item->pos.z_pos, (int32_t)item->pos.y_rot, (int32_t)item->room_number,
+			        (int32_t)il->item_pos.x, (int32_t)il->item_pos.y, (int32_t)il->item_pos.z, (uint32_t)il->ambient & 0xffffff);
+			for (int32_t i = 0; i < il->nCurrentLights; i++) {
+				const PCLIGHT* lamp = &((const PCLIGHT*)il->pCurrentLights)[i];
+				if (lamp->Active)
+					fprintf(stderr, " %d:%.2f,%.2f,%.2f", i, lamp->r, lamp->g, lamp->b);
+			}
+			fprintf(stderr, "\n");
+		}
 	}
 
 	for (int32_t i = 0; i < 15; i++) { //skin
@@ -179,6 +224,11 @@ void DrawLara(ITEM_INFO* item, bool mirror) {
 			bLaraUnderWater = -1;
 		}
 
+		// FLEP's vertex shader subject (log 898): LARA, the mesh drawn
+		// (0x41D222); the joints are slot 9's meshes 1.. (0x41D2AA / 0x41D2B8),
+		// the holsters the holster slot's meshes 4 and 8 (0x41D57A / 0x41D6DA),
+		// the back weapon its mesh 14 (0x41D805) - the patch's own numbers.
+		NGFlepVSSubject(0, lara_mesh_sweetness_table[i]);
 		phd_PutPolygons(lara.mesh_ptrs[lara_mesh_sweetness_table[i]], -1);	//no meshbits checks?
 
 		for (int32_t j = 0; j < 4; j++) {
@@ -201,6 +251,7 @@ void DrawLara(ITEM_INFO* item, bool mirror) {
 	meshpp += 2;
 
 	for (int32_t i = 0; i < 14; i++) { //joints
+		NGFlepVSSubject(9, i + 1);
 		SkinVerticesToScratch(NodesToStashToScratch[i][0]);
 		SkinVerticesToScratch(NodesToStashToScratch[i][1]);
 
@@ -231,7 +282,34 @@ void DrawLara(ITEM_INFO* item, bool mirror) {
 			v1.x = lara_matrices[12 * SkinUseMatrix[i][1] + M01];
 			v1.y = lara_matrices[12 * SkinUseMatrix[i][1] + M11];
 			v1.z = lara_matrices[12 * SkinUseMatrix[i][1] + M21];
-			xRot = int32_t(32768.0F / (float)M_PI * acosf(v0.x * v1.x + v0.y * v1.y + v0.z * v1.z));
+			// The exe (0x41D4D6) turns the knees (joints 1 and 4) by half the bend
+			// and the elbows by minus half: a knee bends back, an elbow forward
+			// (log 1082). Its bend itself is an error of the original, not
+			// followed: `phd_sqrt(0x1000000 - c * c)` (0x41D4C3) takes 2^24 where
+			// the cosine c is in 2^14 units, so below 75 degrees there is no turn
+			// at all, between 75 and 104 a steep one, and beyond a fixed 90.
+			// T4P_DEBUG_JOINT_BEND_ORIGINAL=1 reckons it as the exe does
+			// (0x41D466 .. 0x41D506; its phd_sqrt gives 0 for a negative square).
+			static const bool joint_bend_original = T4P_GETENV("T4P_DEBUG_JOINT_BEND_ORIGINAL") != NULL;
+
+			if (joint_bend_original) {
+				const int32_t c = (int16_t)(((int32_t)(v1.x * 16384.0F) * (int32_t)(v0.x * 16384.0F) +
+				                             (int32_t)(v1.y * 16384.0F) * (int32_t)(v0.y * 16384.0F) +
+				                             (int32_t)(v1.z * 16384.0F) * (int32_t)(v0.z * 16384.0F)) >> 14);
+				const int32_t square = 0x1000000 - c * c;
+				int32_t angle = phd_atan(c, (int16_t)(square > 0 ? phd_sqrt(square) : 0));
+
+				if (i == 1 || i == 4)
+					angle = -angle;
+
+				xRot = -(int32_t)(int16_t)angle;
+			} else {
+				xRot = int32_t(32768.0F / (float)M_PI * acosf(v0.x * v1.x + v0.y * v1.y + v0.z * v1.z));
+
+				if (i != 1 && i != 4)
+					xRot = -xRot;
+			}
+
 			phd_RotX(int16_t(xRot >> 1));
 			phd_PutPolygons(*meshpp, -1);
 			phd_PopMatrix();
@@ -249,6 +327,7 @@ void DrawLara(ITEM_INFO* item, bool mirror) {
 			obj = &objects[lara.holster];
 			meshpp = &meshes[obj->mesh_index];
 			meshpp += 8;
+			NGFlepVSSubject(lara.holster, 4);
 			mMXPtr[M00] = lara_matrices[1 * 12 + M00];
 			mMXPtr[M01] = lara_matrices[1 * 12 + M01];
 			mMXPtr[M02] = lara_matrices[1 * 12 + M02];
@@ -264,6 +343,7 @@ void DrawLara(ITEM_INFO* item, bool mirror) {
 			phd_PutPolygons(*meshpp, -1);
 
 			meshpp += 8;
+			NGFlepVSSubject(lara.holster, 8);
 			mMXPtr[M00] = lara_matrices[4 * 12 + M00];
 			mMXPtr[M01] = lara_matrices[4 * 12 + M01];
 			mMXPtr[M02] = lara_matrices[4 * 12 + M02];
@@ -297,6 +377,7 @@ void DrawLara(ITEM_INFO* item, bool mirror) {
 			bone = &bones[obj->bone_index];
 			meshpp = &meshes[obj->mesh_index];
 			meshpp += 28;
+			NGFlepVSSubject(lara.back_gun, 14);
 			phd_TranslateRel(bone[53], bone[54], bone[55]);
 			rot = objects[lara.back_gun].frame_base + 9;
 			gar_RotYXZsuperpack(&rot, 14);
@@ -366,6 +447,10 @@ void SetLaraUnderwaterNodes() {
 		room_num = lara_item->room_number;
 		GetFloor(pos.x, pos.y, pos.z, &room_num);
 		LaraNodeUnderwater[i] = room[room_num].flags & ROOM_UNDERWATER;
+		// TRNG's FR_ADD_DRIPS_TO_LARA: soaked while in the rain, dripping after it (log 800).
+		LaraNodeInRain[i] = !(room[room_num].flags & ROOM_UNDERWATER) && NGRainWetsLara(room_num);
+		if (LaraNodeInRain[i])
+			lara.wet[i] = 252;
 
 		if (room[room_num].flags & ROOM_UNDERWATER) {
 			lara.wet[i] = 252;
@@ -451,7 +536,7 @@ void Rich_CalcLaraMatrices_Normal(int16_t* frame, int32_t* bone, int32_t flag) {
 	phd_PopMatrix();
 
 	phd_TranslateRel(bone[25], bone[26], bone[27]);
-	gar_RotYXZsuperpack(&rot, 0);
+	gar_RotYXZsuperpack(&rot, NGFlepHKTorsoFromWeapon(&rot) ? 7 : 0);   // FLEP's HK: special_hk_animation (0x41DC13)
 	phd_RotYXZ(lara.torso_y_rot, lara.torso_x_rot, lara.torso_z_rot);
 	memcpy(matrix, mMXPtr, 48);
 	matrix += 12;
@@ -693,6 +778,7 @@ void Rich_CalcLaraMatrices_Interpolated(int16_t* frame1, int16_t* frame2, int32_
 	PHD_VECTOR vec;
 	float* matrix;
 	float* arms;
+	int32_t* iarms;
 	int16_t* rot;
 	int16_t* rot2;
 	int16_t* rotcopy;
@@ -721,6 +807,7 @@ void Rich_CalcLaraMatrices_Interpolated(int16_t* frame1, int16_t* frame2, int32_
 	}
 
 	arms = mMXPtr;
+	iarms = phd_mxptr;                // the same matrix on the integer stack (log 1096)
 	phd_PushMatrix();
 	rot = frame1 + 9;
 	rot2 = frame2 + 9;
@@ -787,7 +874,11 @@ void Rich_CalcLaraMatrices_Interpolated(int16_t* frame1, int16_t* frame2, int32_
 	phd_PopMatrix_I();
 
 	phd_TranslateRel_I(bone[25], bone[26], bone[27]);
-	gar_RotYXZsuperpack_I(&rot, &rot2, 0);
+	if (NGFlepHKTorsoFromWeapon(&rot)) {   // FLEP's HK: special_hk_animation_interpolated (0x41E824)
+		rot2 = rot;
+		gar_RotYXZsuperpack_I(&rot, &rot2, 7);
+	} else
+		gar_RotYXZsuperpack_I(&rot, &rot2, 0);
 	phd_RotYXZ_I(lara.torso_y_rot, lara.torso_x_rot, lara.torso_z_rot);
 	phd_PushMatrix();
 	mInterpolateMatrix();
@@ -881,7 +972,7 @@ void Rich_CalcLaraMatrices_Interpolated(int16_t* frame1, int16_t* frame2, int32_
 		case WEAPON_UZI:
 			phd_PushMatrix_I();
 			phd_TranslateRel_I(bone[29], bone[30], bone[31]);
-			mInterpolateArmMatrix(arms);
+			mInterpolateArmMatrix(arms, iarms);
 			phd_RotYXZ(lara.right_arm.y_rot, lara.right_arm.x_rot, lara.right_arm.z_rot);
 			rot = &lara.right_arm.frame_base[(anims[lara.right_arm.anim_number].interpolation >> 8) *
 			                                 (lara.right_arm.frame_number - anims[lara.right_arm.anim_number].frame_base) + 9];
@@ -902,7 +993,7 @@ void Rich_CalcLaraMatrices_Interpolated(int16_t* frame1, int16_t* frame2, int32_
 
 			phd_PushMatrix_I();
 			phd_TranslateRel_I(bone[41], bone[42], bone[43]);
-			mInterpolateArmMatrix(arms);
+			mInterpolateArmMatrix(arms, iarms);
 			phd_RotYXZ(lara.left_arm.y_rot, lara.left_arm.x_rot, lara.left_arm.z_rot);
 			rot = &lara.left_arm.frame_base[(anims[lara.left_arm.anim_number].interpolation >> 8) *
 			                                (lara.left_arm.frame_number - anims[lara.left_arm.anim_number].frame_base) + 9];
@@ -924,7 +1015,7 @@ void Rich_CalcLaraMatrices_Interpolated(int16_t* frame1, int16_t* frame2, int32_
 		case WEAPON_REVOLVER:
 			phd_PushMatrix_I();
 			phd_TranslateRel_I(bone[29], bone[30], bone[31]);
-			mInterpolateArmMatrix(arms);
+			mInterpolateArmMatrix(arms, iarms);
 			phd_RotYXZ_I(lara.torso_y_rot, lara.torso_x_rot, lara.torso_z_rot);
 			rot = &lara.right_arm.frame_base[(anims[lara.right_arm.anim_number].interpolation >> 8) *
 			                                 (lara.right_arm.frame_number - anims[lara.right_arm.anim_number].frame_base) + 9];
@@ -945,7 +1036,7 @@ void Rich_CalcLaraMatrices_Interpolated(int16_t* frame1, int16_t* frame2, int32_
 
 			phd_PushMatrix_I();
 			phd_TranslateRel_I(bone[41], bone[42], bone[43]);
-			mInterpolateArmMatrix(arms);
+			mInterpolateArmMatrix(arms, iarms);
 			phd_RotYXZ_I(lara.torso_y_rot, lara.torso_x_rot, lara.torso_z_rot);
 			rot = &lara.left_arm.frame_base[(anims[lara.left_arm.anim_number].interpolation >> 8) *
 			                                (lara.left_arm.frame_number - anims[lara.left_arm.anim_number].frame_base) + 9];
@@ -1043,9 +1134,12 @@ void CalcLaraMatrices(int32_t flag) {
 
 
 	bone = &bones[objects[lara_item->object_number].bone_index];
-	frac = GetFrames(lara_item, frmptr, &rate);
 
+	// The exe (0x41CF1F) reads Lara's frames only when no hit throws her: her
+	// hit pose comes from the hit animation alone (log 1082).
 	if (lara.hit_direction < 0) {
+		frac = GetFrames(lara_item, frmptr, &rate);
+
 		if (frac) {
 			GLaraShadowframe = GetBoundsAccurate(lara_item);
 			Rich_CalcLaraMatrices_Interpolated(frmptr[0], frmptr[1], frac, rate, bone, flag);

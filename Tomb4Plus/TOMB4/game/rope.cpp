@@ -7,6 +7,8 @@
 #include "lara_states.h"
 #include "lara.h"
 #include "../specific/input.h"
+#include "trng/trng.h"                  // NGStoreItemIndexUsedByLara (log 1206)
+#include "trng/trng_script_parser.h"    // ng_script_is_trng
 
 static PENDULUM NullPendulum = { {0, 0, 0}, {0, 0, 0}, 0, 0 };
 
@@ -21,25 +23,100 @@ void DrawRopeList() {
 	}
 }
 
+// The rope is projected through ours's FLOAT camera (mMXPtr), as everything it
+// hangs from and Lara's hands on it are drawn - the port's ruling
+// (log 1095; the float picture itself was ruled in log 1092). The exe projects
+// it through its integer camera (phd_mxptr; exe 0x459370), which in ours put
+// the rope up to 4.25 px (median 1.0, a window 1080 high) off the float picture;
+// now up to 1.41 px (median 0.8) - the truncation to whole pixels, which the
+// exe's rope has against its own picture too (tools/exe_twin/floatcam.py, 3).
+// The rest is as before: the segments in whole units (>> 16), the screen point
+// truncated to whole pixels, and the depth kept in the integer camera's 1/16384
+// units, which DrawRope's width and near-plane tests read.
+// T4P_DEBUG_ROPE_INTEGER_CAMERA=1 projects through the integer camera again;
+// T4P_DEBUG_ROPE_CAMERA_CMP=1 projects through both and prints, once a second,
+// how far apart the two put the rope: in view space (units, every point) and
+// on screen (pixels, the points in front of the camera and inside the window).
+static void RopeCameraCompare(ROPE_STRUCT* Rope) {
+	float worst = 0.0F, worst_units = 0.0F, worst_ratio = 0.0F;
+	int32_t n = 0;
+
+	for (int32_t i = 0; i < MAX_ROPE_SEGMENTS; i++) {
+		const float tx = float(Rope->MeshSegment[i].x >> (W2V_SHIFT + 2));
+		const float ty = float(Rope->MeshSegment[i].y >> (W2V_SHIFT + 2));
+		const float tz = float(Rope->MeshSegment[i].z >> (W2V_SHIFT + 2));
+		const float iz = tx * phd_mxptr[M20] + ty * phd_mxptr[M21] + tz * phd_mxptr[M22] + phd_mxptr[M23];
+		const float fz = mMXPtr[M20] * tx + mMXPtr[M21] * ty + mMXPtr[M22] * tz + mMXPtr[M23];
+		const float one = 1.0F / (1 << W2V_SHIFT);
+		const float vx = (tx * phd_mxptr[M00] + ty * phd_mxptr[M01] + tz * phd_mxptr[M02] + phd_mxptr[M03]) * one -
+		                 (mMXPtr[M00] * tx + mMXPtr[M01] * ty + mMXPtr[M02] * tz + mMXPtr[M03]);
+		const float vy = (tx * phd_mxptr[M10] + ty * phd_mxptr[M11] + tz * phd_mxptr[M12] + phd_mxptr[M13]) * one -
+		                 (mMXPtr[M10] * tx + mMXPtr[M11] * ty + mMXPtr[M12] * tz + mMXPtr[M13]);
+		const float apart = sqrtf(vx * vx + vy * vy + (iz * one - fz) * (iz * one - fz));
+		const float fxv = mMXPtr[M00] * tx + mMXPtr[M01] * ty + mMXPtr[M02] * tz + mMXPtr[M03];
+		const float fyv = mMXPtr[M10] * tx + mMXPtr[M11] * ty + mMXPtr[M12] * tz + mMXPtr[M13];
+		worst_units = fmaxf(worst_units, apart);
+		worst_ratio = fmaxf(worst_ratio, 1000.0F * apart / fmaxf(1.0F, sqrtf(fxv * fxv + fyv * fyv + fz * fz)));
+
+		if (iz < 64.0F * (1 << W2V_SHIFT) || fz < 64.0F)
+			continue;
+
+		const float ix = (tx * phd_mxptr[M00] + ty * phd_mxptr[M01] + tz * phd_mxptr[M02] + phd_mxptr[M03]) * phd_persp / iz;
+		const float iy = (tx * phd_mxptr[M10] + ty * phd_mxptr[M11] + tz * phd_mxptr[M12] + phd_mxptr[M13]) * phd_persp / iz;
+		const float fx = (mMXPtr[M00] * tx + mMXPtr[M01] * ty + mMXPtr[M02] * tz + mMXPtr[M03]) * f_persp / fz;
+		const float fy = (mMXPtr[M10] * tx + mMXPtr[M11] * ty + mMXPtr[M12] * tz + mMXPtr[M13]) * f_persp / fz;
+
+		if (fabsf(fx) > f_centerx || fabsf(fy) > f_centery)
+			continue;
+
+		worst = fmaxf(worst, hypotf(fx - ix, fy - iy));
+		n++;
+	}
+
+	if ((GlobalCounter % 30) == 0) {
+		fprintf(stderr, "ROPE_CAMERA_CMP: gc=%u rope at (%d,%d,%d): float and integer camera up to %.2f units apart (%.2f per 1000 of distance); %d points on screen, up to %.2f px\n",
+		        (uint32_t)GlobalCounter, Rope->Position.x, Rope->Position.y, Rope->Position.z, worst_units, worst_ratio, n, worst);
+		fflush(stderr);
+	}
+}
+
 void ProjectRopePoints(ROPE_STRUCT* Rope) {
 	GFXVECTOR Output;
 	PHD_VECTOR t;
 	float zv;
+	static const bool integer_camera = T4P_GETENV("T4P_DEBUG_ROPE_INTEGER_CAMERA") != NULL;
+
+	static const bool camera_compare = T4P_GETENV("T4P_DEBUG_ROPE_CAMERA_CMP") != NULL;
 
 	phd_PushMatrix();
 	phd_TranslateAbs(Rope->Position.x, Rope->Position.y, Rope->Position.z);
+
+	if (camera_compare)
+		RopeCameraCompare(Rope);
 
 	for (int32_t i = 0; i < MAX_ROPE_SEGMENTS; i++) {
 		t.x = Rope->MeshSegment[i].x >> (W2V_SHIFT + 2);
 		t.y = Rope->MeshSegment[i].y >> (W2V_SHIFT + 2);
 		t.z = Rope->MeshSegment[i].z >> (W2V_SHIFT + 2);
-		Output.x = GFXVALUE(t.x * phd_mxptr[M00] + t.y * phd_mxptr[M01] + t.z * phd_mxptr[M02] + phd_mxptr[M03]);
-		Output.y = GFXVALUE(t.x * phd_mxptr[M10] + t.y * phd_mxptr[M11] + t.z * phd_mxptr[M12] + phd_mxptr[M13]);
-		Output.z = GFXVALUE(t.x * phd_mxptr[M20] + t.y * phd_mxptr[M21] + t.z * phd_mxptr[M22] + phd_mxptr[M23]);
-		zv = phd_persp / Output.z;
+
+		if (integer_camera) {
+			Output.x = GFXVALUE(t.x * phd_mxptr[M00] + t.y * phd_mxptr[M01] + t.z * phd_mxptr[M02] + phd_mxptr[M03]);
+			Output.y = GFXVALUE(t.x * phd_mxptr[M10] + t.y * phd_mxptr[M11] + t.z * phd_mxptr[M12] + phd_mxptr[M13]);
+			Output.z = GFXVALUE(t.x * phd_mxptr[M20] + t.y * phd_mxptr[M21] + t.z * phd_mxptr[M22] + phd_mxptr[M23]);
+			zv = phd_persp / Output.z;
+			Rope->Coords[i][0] = int32_t(Output.x * zv + f_centerx);
+			Rope->Coords[i][1] = int32_t(Output.y * zv + f_centery);
+			Rope->Coords[i][2] = (int32_t)Output.z;
+			continue;
+		}
+
+		Output.x = mMXPtr[M00] * t.x + mMXPtr[M01] * t.y + mMXPtr[M02] * t.z + mMXPtr[M03];
+		Output.y = mMXPtr[M10] * t.x + mMXPtr[M11] * t.y + mMXPtr[M12] * t.z + mMXPtr[M13];
+		Output.z = mMXPtr[M20] * t.x + mMXPtr[M21] * t.y + mMXPtr[M22] * t.z + mMXPtr[M23];
+		zv = f_persp / Output.z;
 		Rope->Coords[i][0] = int32_t(Output.x * zv + f_centerx);
 		Rope->Coords[i][1] = int32_t(Output.y * zv + f_centery);
-		Rope->Coords[i][2] = (int32_t)Output.z;
+		Rope->Coords[i][2] = int32_t(Output.z * (float)(1 << W2V_SHIFT));
 	}
 
 	phd_PopMatrix();
@@ -283,6 +360,31 @@ void CalculateRope(ROPE_STRUCT* Rope) {
 
 	bSetFlag = 0;
 
+	// FLEP's "Rope drop" (stub at the routine's entry, 0x458C82): the 30
+	// frames a dropping rope falls; at the end its vertical speeds are cleared
+	// and it is a rope like any other.
+	if (Rope->DropTimer) {
+		Rope->DropTimer--;
+
+		if (!Rope->DropTimer) {
+			for (n = 0; n < MAX_ROPE_SEGMENTS; n++)
+				Rope->Velocity[n].y = 0;
+
+			if (T4P_GETENV("T4P_DEBUG_FLEP_ROPE_DROP")) {
+				fprintf(stderr, "FLEP_ROPE_DROP: gc=%u rope %d is down: last segment at y %d (of %d)\n", (uint32_t)GlobalCounter,
+				        (int32_t)(Rope - RopeList), (int32_t)(Rope->Segment[MAX_ROPE_SEGMENTS - 1].y >> 16),
+				        (int32_t)((Rope->SegmentLength >> 16) * (MAX_ROPE_SEGMENTS - 1)));
+			}
+		}
+	}
+
+	// T4P_DEBUG_FLEP_ROPE_DROP: where each active rope's last segment hangs, once a second.
+	if (T4P_GETENV("T4P_DEBUG_FLEP_ROPE_DROP") && (GlobalCounter % 30) == 0) {
+		fprintf(stderr, "FLEP_ROPE_DROP: gc=%u rope %d: drop timer %d, last segment at y %d (of %d)\n", (uint32_t)GlobalCounter,
+		        (int32_t)(Rope - RopeList), (int32_t)Rope->DropTimer, (int32_t)(Rope->Segment[MAX_ROPE_SEGMENTS - 1].y >> 16),
+		        (int32_t)((Rope->SegmentLength >> 16) * (MAX_ROPE_SEGMENTS - 1)));
+	}
+
 	if (Rope == &RopeList[lara.RopePtr]) {
 		Pendulum = &CurrentPendulum;
 
@@ -465,7 +567,9 @@ void RopeCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll) {
 		x = l->pos.x_pos;
 		y = l->pos.y_pos + bounds[2] + HALF_BLOCK_SIZE;
 		z = l->pos.z_pos + (bounds[5] * phd_cos(l->pos.y_rot) >> W2V_SHIFT);
-		rad = l->current_anim_state == AS_REACH ? 128 : 320;
+		// 128 when she reaches for it, 64 when she jumps straight up (0x458571: 0xC0 is -64
+		// there; the decomp had 320, and she caught ropes she jumped beside - log 1057).
+		rad = l->current_anim_state == AS_REACH ? 128 : 64;
 		i = RopeNodeCollision(rope, x, y, z, rad);
 
 		if (i >= 0) {
@@ -483,6 +587,10 @@ void RopeCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll) {
 			l->gravity_status = 0;
 			l->fallspeed = 0;
 			lara.gun_status = LG_HANDS_BUSY;
+			// TRNG's numeric patches 0x116 / 0x117 (the exe's 0x4584E5 / 0x45865A): the rope
+			// she takes hold of is the item Lara uses (log 1206).
+			if (ng_script_is_trng)
+				NGStoreItemIndexUsedByLara(item_number);
 			lara.RopePtr = items[item_number].trigger_flags;
 			lara.RopeSegment = i;
 			lara.RopeY = l->pos.y_rot;

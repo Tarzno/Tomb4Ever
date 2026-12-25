@@ -20,8 +20,7 @@ void main()
 		discard;
 	}
 
-	float depth = (gl_FragCoord.z / gl_FragCoord.w);
-	float fogFactor = CalculateFogFactor(depth, u_fogParameters.x, u_fogParameters.y);
+	float fogFactor = CalculateDistanceFogFactor(gl_FragCoord, u_fogParameters);
 	
 	outCol *= 1.0 - fogFactor;
     

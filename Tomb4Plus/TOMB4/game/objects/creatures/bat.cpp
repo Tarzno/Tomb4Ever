@@ -1,4 +1,5 @@
 #include "../../../tomb4/pch.h"
+#include "../../../tomb4/legacy_saves.h"
 #include "bat.h"
 #include "../../box.h"
 #include "../../objects.h"
@@ -9,6 +10,7 @@
 #include "../../lot.h"
 #include "../../../tomb4/mod_config.h"
 #include "../../gameflow.h"
+#include "../../trng/trng_flep_patches.h"
 
 static BITE_INFO bat_bite = { 0, 16, 45, 4 };
 
@@ -17,10 +19,33 @@ void InitialiseBat(int16_t item_number) {
 
 	item = &items[item_number];
 	InitialiseCreature(item_number);
-	item->anim_number = objects[BAT].anim_index + 5;
-	item->frame_number = anims[item->anim_number].frame_base;
-	item->goal_anim_state = 6;
-	item->current_anim_state = 6;
+
+	// FLEP "bat OCB" patch (0x402a1c -> 0x818a50): a bat with a NON-ZERO OCB
+	// starts already FLYING - anim_index + 0, state 1 - instead of hanging in
+	// the roost. Games carrying it: TRBiohazard (baked into its tomb4.exe),
+	// ABC, Mists of Avalon, Louvre Galleries, Cleopatra's Tomb. Without the
+	// patch, or with OCB 0, this is the stock roost exactly as before.
+	//
+	// This matters far beyond the pose: the roost state's ONLY exit is
+	// `info.distance < 0x1900000`, measured to the bat's ENEMY - and TR4 bats
+	// prefer the nearest creature in the VON_CROY slot. In a game that
+	// reassigns that slot (TRBiohazard runs `AssignSlot= VON_CROY, MUMMY`) a
+	// roosting bat locks onto a zombie rooms away, the distance comes back
+	// 0x7FFFFFFF, and it hangs in mid-air forever. The OCB start is how the
+	// author sidesteps that. See log entry 481.
+	const bool ocb_flying = NGFlepExePatches()->bat_ocb_flying_start && item->trigger_flags != 0;
+
+	if (ocb_flying) {
+		item->anim_number = objects[BAT].anim_index;
+		item->frame_number = anims[item->anim_number].frame_base;
+		item->goal_anim_state = 1;
+		item->current_anim_state = 1;
+	} else {
+		item->anim_number = objects[BAT].anim_index + 5;
+		item->frame_number = anims[item->anim_number].frame_base;
+		item->goal_anim_state = 6;
+		item->current_anim_state = 6;
+	}
 }
 
 void BatControl(int16_t item_number) {
@@ -40,6 +65,23 @@ void BatControl(int16_t item_number) {
 	angle = 0;
 
 	MOD_LEVEL_OBJECT_CUSTOMIZATION *mod_object_customization = get_game_mod_level_object_customization_for_slot(gfCurrentLevel, BAT);
+
+#if T4P_LEGACY_SAVES
+	// LEGACY SAVE REPAIR. A savegame stores each item's animation and state, so
+	// a bat that this port had already put in the roost keeps hanging there
+	// after a load - InitialiseBat does not re-run. Under the FLEP OCB patch a
+	// live bat with a non-zero OCB can NEVER be roosting (InitialiseBat starts
+	// it flying and nothing returns to state 6), so this condition only ever
+	// matches a save written before that patch was honoured, and it cannot
+	// disturb a legitimately roosting bat - those have OCB 0.
+	if (item->hit_points > 0 && item->current_anim_state == 6 &&
+	        NGFlepExePatches()->bat_ocb_flying_start && item->trigger_flags != 0) {
+		item->anim_number = objects[BAT].anim_index;
+		item->frame_number = anims[item->anim_number].frame_base;
+		item->current_anim_state = 1;
+		item->goal_anim_state = 1;
+	}
+#endif
 
 	if (item->hit_points <= 0) {
 		if (item->current_anim_state == 3) {
@@ -65,9 +107,36 @@ void BatControl(int16_t item_number) {
 		if (item->ai_bits)
 			GetAITarget(bat);
 		else {
+			// FAITHFULNESS FIX (2026-08-29): the original re-points the bat at
+			// Lara EVERY frame before looking for a Von Croy, and this line was
+			// missing. tomb4.exe's ControlSlot_90_BAT does it at 0x402B57:
+			//     MOV EDX,DWORD PTR [Ptr_Lara]
+			//     MOV EBX,0x7FFFFFFF
+			//     MOV DWORD PTR [EDI+12h],EDX     ; creature->enemy = lara_item
+			// (EDI is item->data, +0x12 is CREATURE_INFO::enemy), immediately
+			// before the 32-slot baddie_slots scan below. Without it the enemy
+			// pointer is whatever the recycled baddie slot happened to hold -
+			// a savegame restore does not rewrite it either - so a bat can sit
+			// aimed at a creature that is not even in the AI list any more.
+			// That is the whole of the TRBiohazard "The Mines" hovering bat:
+			// item 197 kept enemy = item 18 (a VON_CROY-slot NPC rooms away),
+			// so the roost wake-up test below - which measures info.distance to
+			// the ENEMY, not to Lara - never came near its 0x1900000 threshold
+			// and the bat stayed in state 6 forever with Lara 545 units away.
+			bat->enemy = lara_item;
+
+			// TEMP DEBUG: skip the Von Croy hunt below, so the bat keeps the
+			// Lara target just set. Answers "is the enemy choice the whole
+			// reason this bat ignores her?" in one run - with it set, the
+			// TRBiohazard bat leaves the roost state on the next frame and
+			// bites her; without it, it never leaves state 6. NOT a fix:
+			// tomb4.exe really does hunt Von Croy here (0x402b57), so this
+			// stays a diagnostic.
+			static const bool dbg_bat_lara = T4P_GETENV("T4P_DEBUG_BAT_TARGET_LARA") != NULL;
+
 			max_dist = 0x7FFFFFFF;
 
-			for (int32_t i = 0; i < MAXIMUM_BADDIES; i++) {
+			for (int32_t i = 0; !dbg_bat_lara && i < MAXIMUM_BADDIES; i++) {
 				baddie = &baddie_slots[i];
 
 				if (baddie->item_num != NO_ITEM && baddie->item_num != item_number) {
@@ -88,12 +157,19 @@ void BatControl(int16_t item_number) {
 		}
 
 		CreatureAIInfo(item, &info);
-		GetCreatureMood(item, &info, false);
+
+		// Second half of the same FLEP patch (0x402bf4 -> 0x818a72): the
+		// `violent` argument of BOTH mood calls becomes (OCB != 0) rather than
+		// the stock constant 0. A violent mood keeps the creature aggressive
+		// instead of letting it drift to BORED.
+		const bool violent = NGFlepExePatches()->bat_ocb_violent_mood && item->trigger_flags != 0;
+
+		GetCreatureMood(item, &info, violent);
 
 		if (bat->flags)
 			bat->mood = ESCAPE_MOOD;
 
-		CreatureMood(item, &info, false);
+		CreatureMood(item, &info, violent);
 		angle = CreatureTurn(item, DEGREES_TO_ROTATION(20));
 
 		switch (item->current_anim_state) {
@@ -110,8 +186,11 @@ void BatControl(int16_t item_number) {
 
 			case 3:
 
-				if (!bat->flags && item->touch_bits || bat->enemy != lara_item && info.distance < 0x10000 &&
-				        info.ahead && abs(item->pos.y_pos - bat->enemy->pos.y_pos) < ((CLICK_SIZE * 3) + HALF_CLICK_SIZE)) {
+				// `flags` (has bitten) holds back both bites (0x402C72), not only Lara's: the
+				// decomp lacked the parentheses, and an enemy of the bat's that is not Lara was
+				// bitten every frame (log 1057).
+				if (!bat->flags && (item->touch_bits || bat->enemy != lara_item && info.distance < 0x10000 &&
+				                    info.ahead && abs(item->pos.y_pos - bat->enemy->pos.y_pos) < ((CLICK_SIZE * 3) + HALF_CLICK_SIZE))) {
 					CreatureEffect(item, &bat_bite, DoBloodSplat);
 
 					if (bat->enemy == lara_item) {

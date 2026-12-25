@@ -106,8 +106,12 @@ int32_t ShotLara(ITEM_INFO* item, AI_INFO* info, BITE_INFO* gun, int16_t extra_r
 	enemy = creature->enemy;
 
 	if (info->distance <= 0x4000000 && Targetable(item, info)) {
-		distance = phd_sin(info->enemy_facing) * enemy->speed * 0x4000000 / 300 >> W2V_SHIFT;
-		distance = info->distance + SQUARE(distance);
+		// 0x40B14C..0x40B184, all in 32 bits and with its overflows: whoever moves across the line of
+		// fire is out of reach for about every second shot. The decomp multiplied before it shifted,
+		// which left next to nothing of it (log 1054).
+		distance = phd_sin(info->enemy_facing) * enemy->speed >> W2V_SHIFT;
+		distance = int32_t((uint32_t)distance << 26) / 300;
+		distance = int32_t((uint32_t)info->distance + (uint32_t)distance * (uint32_t)distance);
 
 		if (distance <= 0x4000000) {
 			random = (0x4000000 - info->distance) / 3276 + 0x2000;
@@ -133,6 +137,18 @@ int32_t ShotLara(ITEM_INFO* item, AI_INFO* info, BITE_INFO* gun, int16_t extra_r
 			CreatureEffect(item, gun, GunShot);
 
 			if (hit) {
+				// T4P_DEBUG_CREATURE_FIRE - who is shooting WHOM, when the
+				// target is not Lara. Creature-versus-creature fire is easy to
+				// miss entirely: it makes no HUD noise, and the only trace it
+				// leaves is an enemy that quietly dies somewhere off camera.
+				if (T4P_GETENV("T4P_DEBUG_CREATURE_FIRE")) {
+					fprintf(stderr, "CREATUREFIRE: gc=%u shooter item=%d obj=%d -> target item=%d obj=%d damage=%d target_hp=%d->%d\n",
+					        (uint32_t)GlobalCounter, (int32_t)(item - items), (int32_t)item->object_number,
+					        (int32_t)(enemy - items), (int32_t)enemy->object_number,
+					        damage / 10, (int32_t)enemy->hit_points,
+					        (int32_t)(enemy->hit_points - (int16_t)(damage / 10)));
+					fflush(stderr);
+				}
 				enemy->hit_points -= int16_t(damage / 10);
 				enemy->hit_status = 1;
 				random = GetRandomControl() & 0xF;

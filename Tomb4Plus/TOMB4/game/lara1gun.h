@@ -10,9 +10,11 @@ void FireShotgun();
 void FireGrenade();
 void AnimateShotgun(int32_t weapon_type);
 void RifleHandler(int32_t weapon_type);
+void AnimateHarpoon(int32_t weapon_type);   // CUST_HARPOON, log 781
 void CrossbowHitSwitchType78(ITEM_INFO* item, ITEM_INFO* target, int32_t MustHitLastNode);
 void TriggerUnderwaterExplosion(ITEM_INFO* item, int32_t vehicle);
 void draw_shotgun(int32_t weapon_type);
 void undraw_shotgun(int32_t weapon_type);
 void ControlCrossbow(int16_t item_number);
 void ControlGrenade(int16_t item_number);
+void NGFinishInterruptedTwoHandedWeaponUndraw();

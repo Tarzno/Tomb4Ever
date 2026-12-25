@@ -1,5 +1,12 @@
 #include "../tomb4/pch.h"
+#include "../tomb4/legacy_saves.h"
+#include <vector>
 #include "setup.h"
+#include "trng/trng_kitten.h"
+#include "trng/trng_drones.h"
+#include "trng/trng_mechwarrior.h"
+#include "trng/trng_sw_robot.h"
+#include "trng/trng_cleaner_robot.h"
 #include "objects.h"
 #include "pickup.h"
 #include "collide.h"
@@ -44,6 +51,10 @@
 
 #include "objects/vehicles/bike.h"
 #include "objects/vehicles/jeep.h"
+#include "objects/vehicles/kayak.h"
+#include "objects/vehicles/minecart.h"
+#include "objects/vehicles/quadbike.h"
+#include "objects/vehicles/submarine.h"
 
 #include "effect2.h"
 #include "effects.h"
@@ -79,8 +90,57 @@
 #include "../tomb4/mod_config.h"
 #include "../tomb4//tomb4plus/t4plus_teleporter.h"
 #include "trng/trng_objects.h"
+#include "trng/trng_chocolatefan.h"
+#include "trng/trng_assign_slot.h"
+#include "trng/trng_flep_weapons.h"
+#include "trng/trng_script_parser.h"
+#include "trng/trng_flep_horizon.h"
+#include "trng/trng_fish.h"
+#include "trng/trng_frogman.h"
+#include "trng/trng_minisub.h"
 #include "../tomb4/tomb4plus/t4plus_objects.h"
 #include "../specific/platform.h"
+#include "trng/trng_flep_patches.h"
+#include "../tomb4/mod_config.h"
+#include "trep/trep_extras.h"
+
+#if T4P_LEGACY_SAVES
+// --- ANIMATING16_MIP's records in a save written before log 1101 ----------------------------------------------------------
+// The slot had save_flags + save_anim (upstream's loop, see ObjectObjects), so a triggered item's record was the packed word,
+// its animation and its flags; since 1101 it is the word alone, as the exe writes it. Asked only while the slot still has no
+// save bit - an AssignSlot= or Enemy= record that owns it brings its own layout, in this build and the older ones alike - and
+// only for a level with an item of the slot (Another Bloody Christmas, The Cursed Conundrum, Himalayan Mysteries and 19 more).
+static bool mip16_pre1101_eligible = false;
+
+bool T4PlusMip16HasPre1101Question(int32_t level_items) {
+	mip16_pre1101_eligible = false;
+	const OBJECT_INFO* obj = &objects[ANIMATING16_MIP];
+
+	if (obj->intelligent || obj->save_position || obj->save_hitpoints || obj->save_flags || obj->save_anim || obj->save_mesh)
+		return false;
+
+	const MOD_LEVEL_OBJECTS_INFO* info = get_game_mod_level_objects_info(gfCurrentLevel);
+	if ((info && info->slot_override[ANIMATING16_MIP] != ANIMATING16_MIP) || T4PlusIsEnemyChangedSlot(ANIMATING16_MIP))
+		return false;
+
+	for (int32_t i = 0; i < level_items; i++) {
+		if (items[i].object_number == ANIMATING16_MIP) {
+			mip16_pre1101_eligible = true;
+			break;
+		}
+	}
+
+	return mip16_pre1101_eligible;
+}
+
+void T4PlusMip16UsesPre1101Bits(bool old) {
+	if (!mip16_pre1101_eligible)
+		return;
+
+	objects[ANIMATING16_MIP].save_flags = old ? 1 : 0;
+	objects[ANIMATING16_MIP].save_anim = old ? 1 : 0;
+}
+#endif
 
 void ObjectObjects() {
 	OBJECT_INFO* obj;
@@ -121,6 +181,18 @@ void ObjectObjects() {
 	obj->floor = BridgeTilt2Floor;
 	obj->ceiling = BridgeTilt2Ceiling;
 
+	obj = &objects[BRIDGE_TILT3];
+	obj->floor = BridgeTilt3Floor;
+	obj->ceiling = BridgeTilt3Ceiling;
+
+	obj = &objects[BRIDGE_TILT4];
+	obj->floor = BridgeTilt4Floor;
+	obj->ceiling = BridgeTilt4Ceiling;
+
+	obj = &objects[BRIDGE_CUSTOM];
+	obj->floor = BridgeCustomFloor;
+	obj->ceiling = BridgeCustomCeiling;
+
 	for (int32_t i = SWITCH_TYPE1; i <= SWITCH_TYPE6; i++) {
 		obj = &objects[i];
 		obj->control = SwitchControl;
@@ -152,6 +224,8 @@ void ObjectObjects() {
 	obj = &objects[TURN_SWITCH];
 	obj->control = TurnSwitchControl;
 	obj->collision = TurnSwitchCollision;
+	// FLEP's "Save Turn Switch direction" (0x45D5B8, log 1323). In a game without it the angle rides in chunk 0x846A.
+	obj->save_position = NGFlepExePatches()->turn_switch_saves_position;
 	obj->save_flags = 1;
 	obj->save_anim = 1;
 
@@ -353,7 +427,27 @@ void ObjectObjects() {
 		obj->save_anim = 1;
 	}
 
-	for (int32_t i = ANIMATING13; i <= ANIMATING16_MIP; i++) {
+	// Plugin_Kitten.dll installs its own routines over ANIMATING10 - this has to
+	// come after the generic ANIMATING block above, which is what hands every
+	// ANIMATING slot the ObjectCollision that makes its coins solid.
+	NGKittenSetupObjects();
+	// Plugin_Drones' cbInitObjects: slot 506 is its drone (log 1318).
+	NGDronesSetupObjects();
+	// Plugin_MechWarrior's: slots 500 and 501 are its walking machine and Lara in it (log 1319).
+	NGMechWarriorSetupObjects();
+	// Plugin_SW_Robot's: slot 499 is its patrolling robot (log 1320).
+	NGSwRobotSetupObjects();
+	// Plugin_Cleaner's: slot 498 is its cleaning robot (log 1321).
+	NGCleanerSetupObjects();
+
+	// The exe's ObjectObjects sets the ANIMATING slots up in two loops, ANIMATING1..ANIMATING12 and ANIMATING13..ANIMATING16
+	// (`cmp eax, 532992h` at 0x45D976 is objects[ANIMATING16] + 0x32): ANIMATING12_MIP and ANIMATING16_MIP get no control
+	// routine and no save bits - the same bytes in all 34 exes, and none of TRNG's start-up writes touches them. Until log
+	// 1101 this loop ran on to ANIMATING16_MIP (upstream), so a triggered item there animated, played its sounds and was saved
+	// with flags + animation, which a Windows engine reads out of step. Decided (after listening on Windows at
+	// Another Bloody Christmas's town, whose four emitters there are silent): follow the exe. docs/deliberate-deviations.md;
+	// older saves: T4PlusMip16HasPre1101Question below.
+	for (int32_t i = ANIMATING13; i <= ANIMATING16; i++) {
 		obj = &objects[i];
 		obj->control = ControlAnimatingSlots;
 		obj->save_flags = 1;
@@ -501,6 +595,17 @@ void ObjectObjects() {
 	obj->control = WaterFall;
 	obj->draw_routine = 0;
 	obj->using_drawanimating_item = 0;
+	// FLEP 0x45DCEC: a mist that can be switched off saves that state.
+	// T4P_DEBUG_LEGACY_MIST_SAVE=1 leaves the flag off, which makes the savegame
+	// WRITER emit what a build from before log 681 did - a bare word per
+	// triggered mist. It is how the fixture for the legacy heal in
+	// RestoreLevelData is made; never set it for play.
+#if T4P_LEGACY_SAVES
+	if (NGFlepExePatches()->waterfall_mist_needs_trigger && !T4P_GETENV("T4P_DEBUG_LEGACY_MIST_SAVE"))
+#else
+	if (NGFlepExePatches()->waterfall_mist_needs_trigger)
+#endif
+		obj->save_flags = 1;
 
 	obj = &objects[AMBER_LIGHT];
 	obj->control = ControlPulseLight;
@@ -701,7 +806,10 @@ void TrapObjects() {
 	obj = &objects[SMASHABLE_BIKE_FLOOR];
 	obj->initialise = InitialiseFallingBlock2;
 	obj->control = ControlFallingBlock2;
-	obj->collision = ObjectCollision;
+	// No collision routine: the exe's setup (0x45D1A2-0x45D204) writes the
+	// floor's control, floor and ceiling but nothing at +0x20, so Lara is
+	// never pushed out of its box. The decomp gave it ObjectCollision (log 969;
+	// no installed level places one).
 	obj->floor = TwoBlockPlatformFloor;
 	obj->ceiling = TwoBlockPlatformCeiling;
 	obj->save_position = 1;
@@ -852,6 +960,53 @@ void BaddyObjects() {
 	bones[obj->bone_index + 44] |= X_ROTATION_FLAG;
 	bones[obj->bone_index + 48] |= X_ROTATION_FLAG;
 
+	// The kayak is not a stock tomb4 object at all: TRNG installs slot 492's
+	// initialise/draw/collision at runtime (Tomb_NextGeneration.dll 0x1009143f)
+	// and leaves .control null, driving the ride from Lara's loop instead. It
+	// also ORs save_anim | save_flags | save_position into the slot, and since
+	// log 1099 so does the port (the SAVE COMPATIBILITY note in kayak.cpp).
+	obj = &objects[KAYAK];
+
+	if (obj->loaded) {
+		obj->initialise = InitialiseKayak;
+		obj->collision = KayakCollision;
+		obj->draw_routine = DrawKayak;
+		obj->save_position = 1;
+		obj->save_flags = 1;
+		obj->save_anim = 1;
+	}
+
+	// TRNG's fish emitter, slot 491 (log 928). The DLL's set-up (0x100bc26a)
+	// writes the slot's whole flag word as 0x21 - loaded and save_flags, every
+	// other bit off - clears the draw routine and installs its own initialise
+	// and control. The fish themselves are records of the beetles' array.
+	obj = &objects[FISH_EMITTER];
+
+	if (obj->loaded) {
+		obj->initialise = NGInitialiseFishEmitter;
+		obj->control = NGFishEmitterControl;
+		obj->draw_routine = nullptr;
+		obj->intelligent = 0;
+		obj->non_lot = 0;
+		obj->save_position = 0;
+		obj->save_hitpoints = 0;
+		obj->save_flags = 1;
+		obj->save_anim = 0;
+		obj->semi_transparent = 0;
+		obj->water_creature = 0;
+		obj->using_drawanimating_item = 0;
+		obj->HitEffect = 0;
+		obj->undead = 0;
+		obj->save_mesh = 0;
+	}
+
+	// TRNG's frogman and his harpoon, slots 489 / 490 (log 1061; trng_frogman.cpp).
+	NGSetupFrogmanObjects();
+
+	// TRNG's mini-sub, its far model and its torpedo, slots 486-488 (log 1102;
+	// trng_minisub.cpp).
+	NGSetupMinisubObjects();
+
 	obj = &objects[SKELETON];
 
 	if (obj->loaded) {
@@ -878,7 +1033,8 @@ void BaddyObjects() {
 
 	if (obj->loaded) {
 		obj->initialise = InitialiseVoncroy;
-		if (get_game_mod_level_creature_info(gfCurrentLevel)->use_voncroy_racing_behaviour) {
+		// FLEP "Angkor Wat Von Croy" (0x45B7C4, log 743): the level-1 control everywhere.
+		if (get_game_mod_level_creature_info(gfCurrentLevel)->use_voncroy_racing_behaviour && !NGFlepExePatches()->voncroy_angkor_all_levels) {
 			obj->control = VoncroyRaceControl;
 		} else {
 			obj->control = VoncroyControl;
@@ -887,10 +1043,12 @@ void BaddyObjects() {
 		obj->collision = CreatureCollision;
 		obj->pivot_length = 0;
 		obj->shadow_size = 128;
-		obj->hit_points = 15;
+		// FLEP "Fix hurt Von Croy bug" (0x45B804, 0x45B81F; log 743).
+		obj->hit_points = NGFlepExePatches()->voncroy_untargetable ? -16384 : 15;
 		obj->radius = 128;
 		obj->object_mip = (BLOCK_SIZE * 5);
-		obj->explodable_meshbits = 0x200000;
+		if (!NGFlepExePatches()->voncroy_no_explodable_head)
+			obj->explodable_meshbits = 0x200000;
 		obj->intelligent = 1;
 		obj->save_mesh = 1;
 		obj->save_flags = 1;
@@ -939,17 +1097,17 @@ void BaddyObjects() {
 		bones[obj->bone_index + 24] |= Y_ROTATION_FLAG;
 		bones[obj->bone_index + 80] |= X_ROTATION_FLAG;
 		bones[obj->bone_index + 80] |= Y_ROTATION_FLAG;
-		meshes[obj->mesh_index + 31] = meshes[objects[T4PlusGetMeshSwap2SlotID()].mesh_index + 30];
-		meshes[obj->mesh_index + 37] = meshes[objects[T4PlusGetMeshSwap2SlotID()].mesh_index + 36];
-		meshes[obj->mesh_index + 43] = meshes[objects[T4PlusGetMeshSwap2SlotID()].mesh_index + 42];
+		meshes[obj->mesh_index + 31] = meshes[objects[trep_extras.guide_from_swap3 ? T4PlusGetMeshSwap3SlotID() : T4PlusGetMeshSwap2SlotID()].mesh_index + 30];
+		meshes[obj->mesh_index + 37] = meshes[objects[trep_extras.guide_from_swap3 ? T4PlusGetMeshSwap3SlotID() : T4PlusGetMeshSwap2SlotID()].mesh_index + 36];
+		meshes[obj->mesh_index + 43] = meshes[objects[trep_extras.guide_from_swap3 ? T4PlusGetMeshSwap3SlotID() : T4PlusGetMeshSwap2SlotID()].mesh_index + 42];
 	}
 
 	obj = &objects[GUIDE_MIP];
 
 	if (obj->loaded) {
-		meshes[obj->mesh_index + 31] = meshes[objects[T4PlusGetMeshSwap2SlotID()].mesh_index + 30];
-		meshes[obj->mesh_index + 37] = meshes[objects[T4PlusGetMeshSwap2SlotID()].mesh_index + 36];
-		meshes[obj->mesh_index + 43] = meshes[objects[T4PlusGetMeshSwap2SlotID()].mesh_index + 42];
+		meshes[obj->mesh_index + 31] = meshes[objects[trep_extras.guide_from_swap3 ? T4PlusGetMeshSwap3SlotID() : T4PlusGetMeshSwap2SlotID()].mesh_index + 30];
+		meshes[obj->mesh_index + 37] = meshes[objects[trep_extras.guide_from_swap3 ? T4PlusGetMeshSwap3SlotID() : T4PlusGetMeshSwap2SlotID()].mesh_index + 36];
+		meshes[obj->mesh_index + 43] = meshes[objects[trep_extras.guide_from_swap3 ? T4PlusGetMeshSwap3SlotID() : T4PlusGetMeshSwap2SlotID()].mesh_index + 42];
 	}
 
 	obj = &objects[BADDY_1];
@@ -981,7 +1139,7 @@ void BaddyObjects() {
 		for (int32_t i = 0; i < 12; i++)
 			meshes[obj->mesh_index + 2 * i + 23] = meshes[objects[T4PlusGetMeshSwap3SlotID()].mesh_index + 2 * i + 22];
 
-		if (objects[BADDY_2].loaded)
+		if (objects[BADDY_2].loaded && !NGFlepExePatches()->baddy_own_animations)   // FLEP, 0x45BC30 (log 743)
 			obj->anim_index = objects[BADDY_2].anim_index;
 	}
 
@@ -1693,7 +1851,13 @@ void BuildOutsideTable() {
 	uint8_t* oTable;
 	uint8_t* cTable;
 	int32_t max_slots, roomx, roomy, cont, offset, z, z2;
-	int8_t flipped[MAX_ROOMS];
+
+	// One "is an alternate room" flag PER ROOM (log 946). The exe (0x45DF80) clears 255 bytes of a stack array and
+	// indexes it by room number, as this routine did with a 256-entry array cleared to 255: a level of more than 255
+	// rooms read flags nobody had written (Gardens of Ash level 1 has 260 rooms; its table came out 858 or 859 bytes
+	// with the stack's contents - the Windows exe reads its own return address there), and an alternate room numbered
+	// past the array would have been written outside it.
+	std::vector<int8_t> flipped(number_rooms > 0 ? number_rooms : 1, 0);
 
 	max_slots = 0;
 	OutsideRoomOffsets = (int16_t*)SYSTEM_MALLOC(0x5B2);
@@ -1709,21 +1873,26 @@ void BuildOutsideTable() {
 	}
 
 	memset(OutsideRoomTable, 0xFF, 0xB640);
-	memset(flipped, 0, 255);
 
 	for (int32_t i = 0; i < number_rooms; i++) {
 		r = &room[i];
 
-		if (r->flipped_room != -1)
+		if (r->flipped_room >= 0 && r->flipped_room < number_rooms)	// the FILE's number: test it
 			flipped[r->flipped_room] = 1;
 	}
 
 	r = &room[0];
 	printf("X %d, Y %d, Z %d, Xs %d, Ys %d\n", r->x, r->y, r->z, r->x_size, r->y_size);
 
+	// The table holds a room as a BYTE and 255 ends a cell's list, so a room numbered 255 or more cannot be entered:
+	// the exe writes room 255 as the end marker (nothing is entered) and rooms 256.. as rooms 0.. (an entry that can
+	// only repeat the test of that low room). Neither is entered here; IsRoomOutside finds those rooms no more than
+	// the exe does (log 946).
+	const int32_t table_rooms = number_rooms < 255 ? number_rooms : 255;
+
 	for (int32_t y = 0; y < 108; y += 4) {
 		for (int32_t x = 0; x < 108; x += 4) {
-			for (int32_t i = 0; i < number_rooms; i++) {
+			for (int32_t i = 0; i < table_rooms; i++) {
 				r = &room[i];
 
 				if (flipped[i])
@@ -1817,6 +1986,8 @@ void ClearFootPrints() {
 		FootPrint[i].Active = 0;
 
 	FootPrintNum = 0;
+	NGFootprintsResetList();
+	NGFlepQuakeReset();   // FLEP's earthquake state starts over with every level (log 748)
 }
 
 void InitialiseGameFlags() {
@@ -1842,7 +2013,7 @@ void InitialiseLara() {
 	lara.look = 1;
 	lara.item_number = item_num;
 	lara.hit_direction = -1;
-	lara.air = DEFAULT_LARA_MAX_OXYGEN;
+	lara.air = NGFlepExePatches()->lara_air_start;
 	lara.vehicle = NO_ITEM;
 	lara.weapon_item = NO_ITEM;
 	lara.water_surface_dist = 100;
@@ -1851,6 +2022,8 @@ void InitialiseLara() {
 	lara.highest_location = -1;
 	lara.RopePtr = -1;
 	lara_item->hit_points = DEFAULT_LARA_MAX_HEALTH;
+	NGLaraStartPosApply(); // LaraStartPos= (log 942): TRNG's hook calls it here, before KEEP_HP
+	NGKeepLaraHpApply();   // Customize=CUST_KEEP_LARA_HP (log 799)
 	lara.gun_status = LG_NO_ARMS;
 
 	if (gfLevelFlags & GF_YOUNGLARA)
@@ -1867,14 +2040,14 @@ void InitialiseLara() {
 	lara.num_flares = 3;
 	lara.num_small_medipack = 3;
 	lara.num_large_medipack = 1;
-	lara.num_pistols_ammo = -1;
+	lara.num_pistols_ammo = trep_extras.pistols_counted ? 0 : -1;   // 0x45B46B (log 1300)
 
 	if (Gameflow->DemoDisc)
 		lara.crowbar = 1;
 
 	lara.beetle_uses = 3;
 	InitialiseLaraAnims(lara_item);
-	DashTimer = 120;
+	DashTimer = NGFlepExePatches()->dash_timer_start;   // 120; AoD Redux 127 (0x45B48C, log 785)
 
 	T4PlusInitializeLara();
 }
@@ -1914,6 +2087,29 @@ void InitialiseObjects() {
 	TrapObjects();
 
 	NGSetupNGObjects(); // NGLE
+	NGAssignSlotSetupObjects(); // plugin AssignSlot= bindings (incl. Plugin_AODfanChocolateFanTR1 tiles)
+
+	// TR3-style rideable minecart (a FLEP-plugin object). MUST run after
+	// BaddyObjects/ObjectObjects/TrapObjects: it re-points the mapper (TRIPWIRE)
+	// and switch (ANIMATING2) slots, which those functions set up generically, so
+	// it has to win. Configured per level by the level's FLEP Customize= (parsed
+	// in trng_script_parser.cpp); sets the slots' save_* flags too - see minecart.cpp.
+	MineCartSetup();
+	QuadBikeSetup();
+	SubmarineSetup();
+
+	// The FLEP "crossbow grenade" per-ammo projectile table (ABC's Lucille):
+	// publishes the level's config and gives the reskin slots the stock
+	// projectile control/draw. Also FLEP config, parsed like the minecart's.
+	NGFlepCrossbowGrenadeSetup();
+
+	// FLEP's "HK Gun" (Cleopatra): the level's CUST_FLEP_HK record and the
+	// crossbow's weapon record (log 753).
+	NGFlepHKSetup();
+
+	// FLEP horizon_rotation_speed (ABC L7/L8's slowly-spinning end-game sky):
+	// publishes the level's speed and resets the rotation accumulator.
+	NGFlepHorizonRotationSetup();
 
 	InitialiseHair();
 	InitialiseEffects();
@@ -1939,6 +2135,30 @@ void InitialiseObjects() {
 	}
 
 	T4PlusSetupObjectsForLevel(gfCurrentLevel, objects);
+
+	// T4P_DEBUG_DUMP_LOADED_OBJECTS - one line per moveable slot this level
+	// actually loaded, with what the engine ended up wiring to it. The question
+	// it answers is "which of this level's objects will do NOTHING when the
+	// player reaches them?": a slot the WAD supplies but for which setup
+	// assigned neither an initialise nor a control routine is inert, and that is
+	// invisible in any offline scan of the .tr4 because the answer lives in the
+	// ENGINE, not in the level. Slot NUMBERS only - map them to names offline
+	// against game/objects.h, which is the one authority for that enum.
+	if (T4P_GETENV("T4P_DEBUG_DUMP_LOADED_OBJECTS")) {
+		for (int32_t i = 0; i < NUMBER_OBJECTS; i++) {
+			OBJECT_INFO* o = &objects[i];
+			if (!o->loaded)
+				continue;
+			fprintf(stderr, "LOADEDOBJ slot=%d nmeshes=%d anim=%d init=%s control=%s collision=%s save=%s%s%s%s%s\n",
+			        i, (int32_t)o->nmeshes, (int32_t)o->anim_index,
+			        o->initialise ? "yes" : "NO", o->control ? "yes" : "NO",
+			        o->collision ? "yes" : "NO",
+			        o->save_position ? "P" : "-", o->save_hitpoints ? "H" : "-",
+			        o->save_flags ? "F" : "-", o->save_anim ? "A" : "-",
+			        (!o->initialise && !o->control) ? "   <-- INERT" : "");
+		}
+		fflush(stderr);
+	}
 }
 
 void GetAIPickups() {

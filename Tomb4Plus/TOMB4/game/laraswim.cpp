@@ -13,6 +13,8 @@
 #include "effect2.h"
 
 #include "trng/trng.h"
+#include "objects/vehicles/submarine.h"
+#include "objects/vehicles/minecart.h"
 #include "../tomb4/mod_config.h"
 #include "../tomb4/tomb4plus/t4plus_environment.h"
 
@@ -101,6 +103,10 @@ void LaraUnderWater(ITEM_INFO* item, COLL_INFO* coll) {
 	coll->enable_baddie_push = true;
 #endif
 
+	// On FLEP's submarine she looks left and right on her own, and the submarine has the frame until she is off it (hooks at exe
+	// 0x431F59 and 0x431F77, log 1317).
+	NGFlepVehicleLook();
+
 	if (input & IN_LOOK && lara.look) {
 		LookLeftRight();
 	} else {
@@ -108,6 +114,10 @@ void LaraUnderWater(ITEM_INFO* item, COLL_INFO* coll) {
 	}
 
 	lara.look = 1;
+
+	if (IsOnSubmarine() && SubmarineControl())
+		return;
+
 	lara_control_routines[item->current_anim_state](item, coll);
 
 	if (item->pos.z_rot < -DEGREES_TO_ROTATION(2)) {
@@ -333,7 +343,7 @@ int32_t GetWaterDepth(int32_t x, int32_t y, int32_t z, int16_t room_number) {
 			r = &room[floor->sky_room];
 
 			if (!(r->flags & ROOM_UNDERWATER || T4PlusIsRoomSwamp(r))) {
-				h = GetMinimumCeiling(floor, x, z);
+				h = SectorCeilingBottom(floor, x, z);   // the exe: floor->ceiling << 8 (0x432802)
 				floor = GetFloor(x, y, z, &room_number);
 				return GetHeight(floor, x, y, z) - h;
 			}
@@ -347,7 +357,7 @@ int32_t GetWaterDepth(int32_t x, int32_t y, int32_t z, int16_t room_number) {
 			r = &room[floor->pit_room];
 
 			if (r->flags & ROOM_UNDERWATER || T4PlusIsRoomSwamp(r)) {
-				h = GetMaximumFloor(floor, x, z);
+				h = SectorFloorTop(floor, x, z);   // the exe: floor->floor << 8 (0x432886)
 				floor = GetFloor(x, y, z, &room_number);
 				return GetHeight(floor, x, y, z) - h;
 			}
@@ -431,11 +441,13 @@ void LaraSwimCollisionTR4(ITEM_INFO* item, COLL_INFO* coll) {
 	ShiftItem(item, coll);
 
 	switch (coll->coll_type) {
+		// The thresholds are tomb4.exe's own 0x1FFE / 0xE002 (+-8190), not 45
+		// degrees (8192) - LaraSwimCollision at 0x4324C3.
 		case CT_FRONT:
 
-			if (item->pos.x_rot > DEGREES_TO_ROTATION(45))
+			if (item->pos.x_rot > 8190)
 				item->pos.x_rot += DEGREES_TO_ROTATION(2);
-			else if (item->pos.x_rot < -DEGREES_TO_ROTATION(45))
+			else if (item->pos.x_rot < -8190)
 				item->pos.x_rot -= DEGREES_TO_ROTATION(2);
 			else
 				item->fallspeed = 0;
@@ -444,7 +456,14 @@ void LaraSwimCollisionTR4(ITEM_INFO* item, COLL_INFO* coll) {
 
 		case CT_TOP:
 
-			if (item->pos.x_rot < -DEGREES_TO_ROTATION(45))
+			// Against the ceiling Lara tips her nose DOWN unless she is already
+			// steeper than 45 degrees down: 0x432524 `cmp ax,0E002h / jl skip /
+			// x_rot -= 16Ch`. The decomp had the test inverted (`<`), so a Lara
+			// swimming level into a low ceiling stayed level and pinned under it.
+			// That made Plain of Jars' Pagan Gem (flooded tunnel, log 670) all
+			// but impossible to pick up: the UW pickup's target sits 13 units
+			// under where the ceiling holds a tilted Lara.
+			if (item->pos.x_rot >= -8190)
 				item->pos.x_rot -= DEGREES_TO_ROTATION(2);
 
 			break;

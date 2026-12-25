@@ -1,7 +1,9 @@
 #include "../tomb4/pch.h"
+#include "trng/trng_flep_patches.h"
 
 #include "objects/effects/locusts.h"
 #include "objects/effects/scarabs.h"
+#include "trng/trng_fish.h"
 
 #include "init.h"
 #include "objects.h"
@@ -19,6 +21,7 @@
 #include "tomb4fx.h"
 #include "pickup.h"
 #include "../tomb4/tomb4plus/t4plus_objects.h"
+#include "../tomb4/mod_config.h"
 
 void InitialiseMapper(int16_t item_number) {
 	items[item_number].mesh_bits = 0xFFFFFFFD;	//hide laser
@@ -259,7 +262,7 @@ void InitialiseSlicerDicer(int16_t item_number) {
 	item = &items[item_number];
 	item->pos.x_pos += HALF_BLOCK_SIZE * phd_sin(item->pos.y_rot + 0x4000) >> W2V_SHIFT;
 	item->pos.z_pos += HALF_BLOCK_SIZE * phd_cos(item->pos.y_rot + 0x4000) >> W2V_SHIFT;
-	item->item_flags[3] = 50;
+	item->item_flags[3] = get_game_mod_enemy_damage(SLICER_DICER, 1, 50);
 	item->item_flags[0] = int16_t(item->pos.x_pos >> 8);
 	item->item_flags[1] = int16_t((item->pos.y_pos - ((BLOCK_SIZE * 4) + HALF_BLOCK_SIZE)) >> 8);
 	item->item_flags[2] = int16_t(item->pos.z_pos >> 8);
@@ -449,8 +452,8 @@ void InitialisePickUp(int16_t item_number) {
 	if (ocb == 0 || ocb == 3 || ocb == 4)
 		item->pos.y_pos -= bounds[3];
 
-	if (item->trigger_flags & 128) {
-		RPickups[NumRPickups] = (uint8_t)item_number;
+	if (item->trigger_flags & 128 && NumRPickups < MAX_RPICKUPS) {
+		RPickups[NumRPickups] = item_number;
 		NumRPickups++;
 	}
 
@@ -476,6 +479,18 @@ void CreateRope(ROPE_STRUCT* rope, PHD_VECTOR* pos, PHD_VECTOR* dir, int32_t sle
 		rope->Velocity[n].x = 0;
 		rope->Velocity[n].y = 0;
 		rope->Velocity[n].z = 0;
+
+		// FLEP's "Rope drop" (stub at 0x453542; `left` is the exe's loop
+		// counter, 24 down to 1): a rope that still has to drop is built
+		// bunched up under its anchor and on its way down.
+		if (rope->DropTimer == 30) {
+			const int32_t left = MAX_ROPE_SEGMENTS - n;
+			rope->Segment[n].x = 0x6000 - (left << 10);
+			rope->Segment[n].y >>= 4;
+			rope->Velocity[n].x = 0x4000;
+			rope->Velocity[n].y = left << 17;
+			rope->Velocity[n].z = 0x4000;
+		}
 	}
 
 	rope->Active = 0;
@@ -497,9 +512,51 @@ void InitialiseRope(int16_t item_number) {
 	RopeDir.x = 0;
 	RopeDir.y = 0x4000;
 	RopeDir.z = 0;
+	// FLEP's "Rope drop" (stub at 0x4535F7): OCB -1 = this rope comes down
+	// from the ceiling when it is triggered. Without the patch the field is 0
+	// and nothing reads it.
+	RopeList[nRope].DropTimer = (NGFlepExePatches()->rope_drop && item->trigger_flags == -1 &&
+	                             !T4P_GETENV("T4P_DEBUG_FLEP_NO_ROPE_DROP")) ? 30 : 0;   // the env var: an A/B against the stock rope
+
+	if (T4P_GETENV("T4P_DEBUG_FLEP_ROPE_DROP")) {
+		fprintf(stderr, "FLEP_ROPE_DROP: rope %d = item %d (OCB %d): %s\n", nRope, (int32_t)item_number,
+		        (int32_t)item->trigger_flags, RopeList[nRope].DropTimer ? "drops when triggered" : "hangs");
+	}
+
 	CreateRope(&RopeList[nRope], &RopePos, &RopeDir, 128, item);
 	item->trigger_flags = (int16_t)nRope;
+	// At work from the start, triggered or not (exe 0x453614) - RopeControl asks
+	// TriggerActive every frame. Missing until log 1052, when a save of the Windows
+	// original had a record for a rope nobody had triggered and the port's had none.
+	AddActiveItem(item_number);
 	nRope++;
+}
+
+// FLEP's "Rope drop" rebuilds a dropping rope bunched under its anchor whenever
+// a level is set up, and a load sets it up: without "Save ropes" (Movement At
+// The Monastery), or at the return to a level of the hub, every rope that had
+// long come down came down again at each load. An error of the original, put
+// right (log 1021): a rope whose item the save holds active hangs, as any rope
+// does after a load. `first` ropes and rope `except` were read from the file.
+void HangDroppedRopes(int32_t first, int32_t except) {
+	for (int32_t i = 0; i < level_items; i++) {
+		ITEM_INFO item = items[i]; // a copy: TriggerActive counts its timer down
+
+		if (item.object_number != ROPE)
+			continue;
+
+		const int32_t r = item.trigger_flags; // the rope's index, see InitialiseRope
+
+		if (r < first || r >= nRope || r == except || !RopeList[r].DropTimer || !TriggerActive(&item))
+			continue;
+
+		PHD_VECTOR pos = RopeList[r].Position, dir = { 0, 0x4000, 0 };
+		RopeList[r].DropTimer = 0;
+		CreateRope(&RopeList[r], &pos, &dir, 128, &items[i]);
+
+		if (T4P_GETENV("T4P_DEBUG_FLEP_ROPE_DROP"))
+			fprintf(stderr, "FLEP_ROPE_DROP: rope %d = item %d was down when the game was saved: hangs\n", r, i);
+	}
 }
 
 void init_all_ropes() {
@@ -535,6 +592,7 @@ void InitialiseEffects() {
 	next_drip = 0;
 	next_debris = 0;
 	next_blood = 0;
+	NGClearFish();   // TRNG's patch 0xFC at this place (0x452E70): the fish first
 	ClearScarabs();
 
 	for (int32_t i = 0; i < MAX_LOCUSTS; i++) {

@@ -11,6 +11,7 @@
 #include "../../lara.h"
 #include "../../gameflow.h"
 #include "../../../tomb4/mod_config.h"
+#include "../../trng/trng_fish.h"
 
 SCARAB_STRUCT Scarabs[MAX_SCARABS];
 
@@ -44,8 +45,13 @@ int32_t GetFreeScarab() {
 }
 
 void ClearScarabs() {
-	for (int32_t i = 0; i < MAX_SCARABS; i++)
-		Scarabs[i].On = 0;
+	// Only the beetles: TRNG's fish (On == 2, log 928) share the array, and
+	// the patched exe's loop at 0x40E1D0 compares with 1. This is also what
+	// flipeffect 31 calls (0x437730), which therefore leaves the fish alone.
+	for (int32_t i = 0; i < MAX_SCARABS; i++) {
+		if (Scarabs[i].On == 1)
+			Scarabs[i].On = 0;
+	}
 
 	next_scarab = 0;
 	flipeffect = -1;
@@ -98,8 +104,17 @@ void UpdateScarabs() {
 
 	MOD_LEVEL_OBJECT_CUSTOMIZATION *mod_object_customization = get_game_mod_level_object_customization_for_slot(gfCurrentLevel, LITTLE_BEETLE);
 
+	// TRNG's patch 0xFE at the top of this routine: Lara's box for the fish.
+	NGFishPrepareFrame();
+
 	for (int32_t i = 0; i < MAX_SCARABS; i++) {
 		fx = &Scarabs[i];
+
+		// TRNG's patch 0xFB (0x40E304): a record whose byte is 2 is a fish.
+		if (fx->On == NG_SWARM_FISH) {
+			NGUpdateFish(fx, i);
+			continue;
+		}
 
 		if (fx->On) {
 			oldx = fx->pos.x_pos;
@@ -172,6 +187,12 @@ void DrawScarabs() {
 
 	for (int32_t i = 0; i < MAX_SCARABS; i++) {
 		fx = &Scarabs[i];
+
+		// TRNG's patch 0xFD (0x40E583).
+		if (fx->On == NG_SWARM_FISH) {
+			NGDrawFish(fx);
+			continue;
+		}
 
 		if (fx->On) {
 			phd_PushMatrix();

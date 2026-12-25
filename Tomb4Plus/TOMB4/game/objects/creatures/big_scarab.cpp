@@ -141,7 +141,7 @@ void BigScarabControl(int16_t item_number) {
 				if (item->required_anim_state)
 					item->goal_anim_state = item->required_anim_state;
 				else if (item->hit_status || GetRandomControl() < 384 || item->ai_bits == MODIFY ||
-				         (beetle->mood == BORED_MOOD || GetRandomControl() < 128 && !beetle->hurt_by_lara && item->ai_bits != MODIFY))
+				         (beetle->mood == BORED_MOOD || GetRandomControl() < 128) && !beetle->hurt_by_lara && item->ai_bits != MODIFY)   // 0x40E01D (log 1054)
 					item->goal_anim_state = 3;
 				else if (info.ahead && info.distance < 0x10000 && !beetle->flags)
 					item->goal_anim_state = 4;

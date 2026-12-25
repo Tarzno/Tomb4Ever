@@ -162,7 +162,7 @@ void EnemyJeepControl(int16_t item_number) {
 		x = lara_item->pos.x_pos - item->pos.x_pos;
 		z = lara_item->pos.z_pos - item->pos.z_pos;
 
-		iAngle = phd_atan(z, x) - item->pos.y_rot;
+		iAngle = int16_t(phd_atan(z, x) - item->pos.y_rot);   // 16 bits, as the exe (0x468F40, log 1054)
 
 		if (x > 32000 || x < -32000 || z > 32000 || z < -32000)
 			iDist = 0x7FFFFFFF;

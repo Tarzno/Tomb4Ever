@@ -18,6 +18,75 @@
 
 static BITE_INFO hydra_hit = { 0, 0, 0, 11 };
 
+// Which projectile the hydra spits, from the HIGH BYTE of its OCB.
+//
+// Transcribed from Tomb_NextGeneration.dll 0x1001f2c8, inside TRNG's own
+// HydraControl:
+//
+//   type = ocb >> 8;
+//   if (type == 7) {                        // 7 means "pick one at random"
+//       type = GetRandomControl() & 7;
+//       if (type == 7) type >>= 1;          // ...but never 7 itself
+//   }
+//
+// The value becomes the effect's `flag1`, which is what ControlEnemyMissile
+// steers by: 0/1 = Seth, 2 = harpy, 3..5 = demigod, 6 = crocgod. We hard-coded
+// 0, so every hydra in every level spat Seth's green plasma and burst in
+// Seth's green shockwave. TRBiohazard's three castle hydras carry OCB
+// 1536 = 0x0600 - type 6, the crocgod's FIRE trail, fire-coloured shockwaves
+// and LaraBurn() on a hit.
+static int16_t NGHydraMissileType(ITEM_INFO *item) {
+	int16_t missile_type = (int16_t)(((uint16_t)item->trigger_flags >> 8) & 0xff);
+
+	if (missile_type == 7) {
+		missile_type = (int16_t)(GetRandomControl() & 7);
+
+		if (missile_type == 7)
+			missile_type >>= 1;
+	}
+
+	return missile_type;
+}
+
+// TRNG's range test for the hydra's fire and missile (DLL 0x1001ecc1, called
+// with 12): true when the enemy is more than `sectors` sectors away on ANY of
+// the three axes.
+static bool NGHydraEnemyOutOfRange(ITEM_INFO *item, ITEM_INFO *enemy, int32_t sectors) {
+	int32_t range = (uint16_t)(sectors << 10);
+
+	if (!enemy)
+		enemy = lara_item;
+
+	if (abs(item->pos.x_pos - enemy->pos.x_pos) > range)
+		return true;
+
+	if (abs(item->pos.y_pos - enemy->pos.y_pos) > range)
+		return true;
+
+	return abs(item->pos.z_pos - enemy->pos.z_pos) > range;
+}
+
+// The fire a charging hydra holds in its mouth (DLL 0x10060b3c, its only
+// caller is the hydra): one AddFire a frame at joint 9 and the fire loop.
+// TR5's node sparks (TriggerHydraPowerupFlames) are in the DLL too, but
+// nothing calls them.
+static void NGHydraMouthFire(ITEM_INFO *item) {
+	PHD_VECTOR pos;
+
+	pos.x = 0;
+	pos.y = 450;
+	pos.z = 90;
+	GetJointAbsPosition(item, &pos, 9);
+	AddFire(pos.x, pos.y, pos.z, 1, item->room_number, 0);
+	SoundEffect(SFX_LOOP_FOR_SMALL_FIRES, &item->pos, 0);
+}
+
+// OCB bits above the two fields (DLL 0x1001f17b, 0x1001f1c3): 0x800 = no fire
+// in the mouth while charging, 0x1000 = no fire and no missile.
+#define HYDRA_OCB_NO_FIRE 0x1800
+#define HYDRA_OCB_NO_MISSILE 0x1000
+#define HYDRA_FIRE_RANGE 12
+
 void InitialiseHydra(int16_t item_number) {
 	ITEM_INFO* item;
 
@@ -28,23 +97,36 @@ void InitialiseHydra(int16_t item_number) {
 
 	item = &items[item_number];
 	InitialiseCreature(item_number);
+	// The hydra's OCB is TWO fields: the low two bits pick which of the three
+	// heads this is (staggering their start frame and position), and the HIGH
+	// BYTE picks the projectile - see NGHydraMissileType below. Everything here
+	// therefore masks with 3, exactly as TRNG's own InitialiseHydra does
+	// (Tomb_NextGeneration.dll 0x1001ea03: `mov ax,[esi+0x2c]; and ax,3`).
+	//
+	// Used raw, a hydra with a missile type configured - TRBiohazard's carry
+	// OCB 1536 - started 46080 frames into the animation and got neither its
+	// position offset nor its tilt.
+	int16_t head_index = item->trigger_flags & 3;
+
 	item->anim_number = objects[hydra_slot].anim_index;
-	item->frame_number = 30 * item->trigger_flags + anims[item->anim_number].frame_base;
+	item->frame_number = 30 * head_index + anims[item->anim_number].frame_base;
 	item->goal_anim_state = 0;
 	item->current_anim_state = 0;
 
-	if (item->trigger_flags == 1)
+	if (head_index & 1)
 		item->pos.z_pos += CLICK_SIZE + HALF_CLICK_SIZE;
-	else if (item->trigger_flags == 2)
+	else if (head_index & 2)
 		item->pos.z_pos -= CLICK_SIZE + HALF_CLICK_SIZE;
 
-	// TRNG behaviour
-#ifndef TR5_BEHAVIOUR
-	if (item->trigger_flags != 0)
-#endif
-		item->pos.y_rot = 0x4000;
+	// TR5 turns every hydra to 0x4000 here and upstream kept that for a head of
+	// a couple. TRNG's InitialiseHydra (0x1001ea03, the same in 1.2.2.6, 1.2.2.7,
+	// TR Requiem's build and 1.3.0.7) has no write to the facing at all: a head
+	// keeps the angle it was placed with and then turns towards its enemy one
+	// degree a frame in the control.
 
-	item->pos.x_pos -= CLICK_SIZE;
+	// TRNG guards this one too (0x1001ea91: `test word ptr [esi+0x2c], 3`).
+	if (head_index != 0)
+		item->pos.x_pos -= CLICK_SIZE;
 }
 
 void HydraControl(int16_t item_number) {
@@ -54,7 +136,7 @@ void HydraControl(int16_t item_number) {
 	PHD_3DPOS pos2;
 	AI_INFO info;
 	int16_t angles[2];
-	int16_t tilt, head_z, head_x, head_y, neck_y, shade, damage, room_number;
+	int16_t tilt, head_z, head_x, head_y, neck_y, damage, room_number;
 
 	int16_t hydra_slot = T4PlusGetHydraSlotID();
 	if (hydra_slot < 0 || hydra_slot >= NUMBER_OBJECTS) {
@@ -100,6 +182,18 @@ void HydraControl(int16_t item_number) {
 		GetCreatureMood(item, &info, true);
 		CreatureMood(item, &info, true);
 
+		// T4P_DEBUG_HYDRA - one line per frame: the state that decides whether
+		// a hit counts, the hit flag Lara's bullets set, the squared distance
+		// the damage formula uses, and hp. "It takes no damage" is read off
+		// hit=1 frames whose state is not 1/7/8/9 (close) or 2 (power-up).
+		if (T4P_GETENV("T4P_DEBUG_HYDRA")) {
+			fprintf(stderr, "HYDRA: gc=%u item=%d state=%d goal=%d hit=%d hp=%d dist2=%d dist=%d flags=%d\n",
+			        (uint32_t)GlobalCounter, item_number, item->current_anim_state, item->goal_anim_state,
+			        (int32_t)item->hit_status, (int32_t)item->hit_points, info.distance,
+			        (int32_t)phd_sqrt(info.distance), (int32_t)hydra->flags);
+			fflush(stderr);
+		}
+
 		if (item->current_anim_state != 5 && item->current_anim_state != 10 && item->current_anim_state != 11) {
 			if (abs(info.angle) < DEGREES_TO_ROTATION(1))
 				item->pos.y_rot += info.angle;
@@ -108,9 +202,9 @@ void HydraControl(int16_t item_number) {
 			else
 				item->pos.y_rot -= DEGREES_TO_ROTATION(1);
 
-			if (item->trigger_flags == 1)
+			if (item->trigger_flags & 1)
 				tilt = -HALF_BLOCK_SIZE;
-			else if (item->trigger_flags == 2)
+			else if (item->trigger_flags & 2)
 				tilt = HALF_BLOCK_SIZE;
 		}
 
@@ -127,15 +221,16 @@ void HydraControl(int16_t item_number) {
 				hydra->maximum_turn = DEGREES_TO_ROTATION(1);
 				hydra->flags = 0;
 
-				if (item->trigger_flags == 1)
+				if (item->trigger_flags & 1)
 					tilt = -HALF_BLOCK_SIZE;
-				else if (item->trigger_flags == 2)
+				else if (item->trigger_flags & 2)
 					tilt = HALF_BLOCK_SIZE;
 
 				if (info.distance < 0x310000 || !(GetRandomControl() & 0x1F))
 					item->goal_anim_state = 6;
 				else {
-					if (info.distance < 0x400000 || !(GetRandomControl() & 0xF))
+					// 0x1F here too (DLL 0x1001efef `test al,1Fh`); TR5 has 0xF.
+					if (info.distance < 0x400000 || !(GetRandomControl() & 0x1F))
 						item->goal_anim_state = 1;
 					else if (!(GetRandomControl() & 0xF))
 						item->goal_anim_state = 2;
@@ -150,8 +245,18 @@ void HydraControl(int16_t item_number) {
 				hydra->maximum_turn = 0;
 
 				if (!hydra->flags) {
-					if (item->touch_bits & 0x400) {
-						lara_item->hit_points -= 120;
+					// TRNG: not while Lara burns (0x1001f31b `test FlagsLara,8`), and
+					// the amount is the script's Enemy= damage (default 120, DLL
+					// 0x10153226 - the manual's DAMAGE list names it "Hydra hits
+					// with its beak").
+					if ((item->touch_bits & 0x400) && !lara.burn) {
+						lara_item->hit_points -= get_game_mod_level_object_customization_for_slot(gfCurrentLevel, hydra_slot)->damage_1;
+
+						if (T4P_GETENV("T4P_DEBUG_HYDRA")) {
+							fprintf(stderr, "HYDRA: gc=%u item=%d bite, Lara hp %d\n", (uint32_t)GlobalCounter, item_number,
+							        (int32_t)lara_item->hit_points);
+							fflush(stderr);
+						}
 						lara_item->hit_status = 1;
 						CreatureEffectT(item, &hydra_hit, 10, item->pos.y_rot, DoBloodSplat);
 						hydra->flags = 1;
@@ -173,6 +278,40 @@ void HydraControl(int16_t item_number) {
 
 				break;
 
+			case 3:
+				// TRNG's two gates on the missile (DLL 0x1001f1c3): OCB bit 0x1000
+				// and an enemy more than 12 sectors away on any axis. Either one
+				// and this frame runs the charging state's code instead.
+				if (!(item->trigger_flags & HYDRA_OCB_NO_MISSILE) && !NGHydraEnemyOutOfRange(item, hydra->enemy, HYDRA_FIRE_RANGE)) {
+					if (item->frame_number == anims[item->anim_number].frame_base) {
+						pos.x = 0;
+						pos.y = BLOCK_SIZE;
+						pos.z = 40;
+						GetJointAbsPosition(item, &pos, 10);
+
+						pos2.x_pos = 0;
+						pos2.y_pos = 144;
+						pos2.z_pos = 40;
+						GetJointAbsPosition(item, (PHD_VECTOR*)&pos2, 10);
+
+						phd_GetVectorAngles(pos.x - pos2.x_pos, pos.y - pos2.y_pos, pos.z - pos2.z_pos, angles);
+						pos2.x_rot = angles[1];
+						pos2.y_rot = angles[0];
+						room_number = item->room_number;
+						GetFloor(pos2.x_pos, pos2.y_pos, pos2.z_pos, &room_number);
+						TriggerHydraMissile(&pos2, room_number, 1, NGHydraMissileType(item));
+
+						if (T4P_GETENV("T4P_DEBUG_HYDRA")) {
+							fprintf(stderr, "HYDRA: gc=%u item=%d missile\n", (uint32_t)GlobalCounter, item_number);
+							fflush(stderr);
+						}
+					}
+
+					break;
+				}
+
+				[[fallthrough]];
+
 			case 2:
 				hydra->maximum_turn = 0;
 
@@ -189,51 +328,39 @@ void HydraControl(int16_t item_number) {
 					}
 				}
 
-				if (item->trigger_flags == 1)
+				if (item->trigger_flags & 1)
 					tilt = -HALF_BLOCK_SIZE;
-				else if (item->trigger_flags == 2)
+				else if (item->trigger_flags & 2)
 					tilt = HALF_BLOCK_SIZE;
 
-				if (!(GlobalCounter & 3)) {
-					shade = ((anims[item->anim_number].frame_base - item->frame_number) >> 3) + 1;
+				// TRNG replaced TR5's node sparks (every fourth frame, a shade from
+				// the frame number - the DLL still computes that shade and drops
+				// it) with a fire in the mouth every frame, gated by the OCB and
+				// by the same 12-sector test as the missile (0x1001f17b).
+				if (!(item->trigger_flags & HYDRA_OCB_NO_FIRE) && !NGHydraEnemyOutOfRange(item, hydra->enemy, HYDRA_FIRE_RANGE)) {
+					NGHydraMouthFire(item);
 
-					if (shade > 16)
-						shade = 16;
-
-					TriggerHydraPowerupFlames(item_number, shade);
+					if (T4P_GETENV("T4P_DEBUG_HYDRA")) {
+						fprintf(stderr, "HYDRA: gc=%u item=%d mouth fire (state %d)\n", (uint32_t)GlobalCounter, item_number,
+						        item->current_anim_state);
+						fflush(stderr);
+					}
+				} else if (T4P_GETENV("T4P_DEBUG_HYDRA")) {
+					fprintf(stderr, "HYDRA: gc=%u item=%d no mouth fire (state %d, ocb %#x, out of range %d)\n", (uint32_t)GlobalCounter,
+					        item_number, item->current_anim_state, (uint32_t)(uint16_t)item->trigger_flags,
+					        (int32_t)NGHydraEnemyOutOfRange(item, hydra->enemy, HYDRA_FIRE_RANGE));
+					fflush(stderr);
 				}
 
-				break;
-
-			case 3:
-
-				if (item->frame_number == anims[item->anim_number].frame_base) {
-					pos.x = 0;
-					pos.y = BLOCK_SIZE;
-					pos.z = 40;
-					GetJointAbsPosition(item, &pos, 10);
-
-					pos2.x_pos = 0;
-					pos2.y_pos = 144;
-					pos2.z_pos = 40;
-					GetJointAbsPosition(item, (PHD_VECTOR*)&pos2, 10);
-
-					phd_GetVectorAngles(pos.x - pos2.x_pos, pos.y - pos2.y_pos, pos.z - pos2.z_pos, angles);
-					pos2.x_rot = angles[1];
-					pos2.y_rot = angles[0];
-					room_number = item->room_number;
-					GetFloor(pos2.x_pos, pos2.y_pos, pos2.z_pos, &room_number);
-					TriggerHydraMissile(&pos2, room_number, 1);
-				}
 				break;
 
 			case 6:
 				hydra->maximum_turn = DEGREES_TO_ROTATION(1);
 				hydra->flags = 0;
 
-				if (item->trigger_flags == 1)
+				if (item->trigger_flags & 1)
 					tilt = -HALF_BLOCK_SIZE;
-				else if (item->trigger_flags == 2)
+				else if (item->trigger_flags & 2)
 					tilt = HALF_BLOCK_SIZE;
 
 				if (info.distance < 0x90000)
@@ -257,7 +384,7 @@ void HydraControl(int16_t item_number) {
 	CreatureAnimation(item_number, 0, 0);
 }
 
-void TriggerHydraMissile(PHD_3DPOS* pos, int16_t room_number, int16_t num) {
+void TriggerHydraMissile(PHD_3DPOS* pos, int16_t room_number, int16_t num, int16_t missile_type) {
 	FX_INFO* fx;
 	int16_t fx_number;
 
@@ -279,9 +406,13 @@ void TriggerHydraMissile(PHD_3DPOS* pos, int16_t room_number, int16_t num) {
 		fx->room_number = room_number;
 		fx->counter = (num << 4) + 15;
 		fx->speed = (GetRandomControl() & 0x1F) + 64;
-		fx->flag1 = 0;
+		fx->flag1 = missile_type;
 		fx->object_number = hydra_missile_slot;
-		fx->frame_number = objects[hydra_missile_slot].mesh_index + 16;
+		// DrawEffect indexes meshes[] with frame_number when the object has no
+		// meshes of its own, so this must be the missile's own mesh. The stray
+		// "+ 16" drew whatever sat 16 entries later in the mesh table. TRNG:
+		// `mov ax, [objects[485] + 2]` (0x1001ecb0), no offset.
+		fx->frame_number = objects[hydra_missile_slot].mesh_index;
 	}
 }
 

@@ -1,5 +1,6 @@
 #include "../tomb4/pch.h"
 #include "switch.h"
+#include "trng/trng_flep_patches.h"
 #include "lara_states.h"
 #include "collide.h"
 #include "items.h"
@@ -15,8 +16,12 @@
 #include "newinv.h"
 #include "../tomb4/mod_config.h"
 #include "gameflow.h"
+#include "trng/trng.h"
+#include "trng/trng_keypad.h"
+#include "trng/trng_script_parser.h"   // ng_script_is_trng (log 1206)
+#include "trng/trng_akyvmix.h"   // NGAkyVMix01UseDisabled (log 1302)
 
-static PHD_VECTOR FullBlockSwitchPos = { 0, 256, 0 };
+static PHD_VECTOR FullBlockSwitchPos = { 0, 256, 100 };   // 0x4ADDF4 (the decomp: z 0 - log 1054)
 static PHD_VECTOR SwitchPos = { 0, 0, 0 };
 static PHD_VECTOR Switch2Pos = { 0, 0, 108 };
 static PHD_VECTOR UnderwaterSwitchPos = { 0, -736, -416 };
@@ -156,7 +161,7 @@ static int16_t RailSwitchBounds[] = {
 	0,
 	0,
 	-(HALF_BLOCK_SIZE + CLICK_SIZE),
-	-(CLICK_SIZE - (QUARTER_CLICK_SIZE / 2)),
+	-HALF_BLOCK_SIZE,   // 0x4ADD34 (the decomp: -224 - log 1054)
 	-DEGREES_TO_ROTATION(10),
 	DEGREES_TO_ROTATION(10),
 	-DEGREES_TO_ROTATION(30),
@@ -170,7 +175,7 @@ static int16_t RailSwitchBounds2[] = {
 	CLICK_SIZE,
 	0,
 	0,
-	(CLICK_SIZE - (QUARTER_CLICK_SIZE / 2)),
+	HALF_BLOCK_SIZE,   // 0x4ADD58
 	(HALF_BLOCK_SIZE + CLICK_SIZE),
 	-DEGREES_TO_ROTATION(10),
 	DEGREES_TO_ROTATION(10),
@@ -283,6 +288,14 @@ void FullBlockSwitchCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll
 
 int32_t SwitchTrigger(int16_t item_number, int16_t timer) {
 	ITEM_INFO* item;
+
+	// TRNG keypad: the right code makes SwitchTrigger report the switch as
+	// flipped exactly once, so the SWITCH floordata trigger under Lara
+	// fires - the item itself is never animated or activated. This is
+	// TRNG's own mechanism (patch 0x41 at tomb4.exe 0x460CE5, handler DLL
+	// 0x100d5122 -> CheckKeypadSuccess 0x100ad694).
+	if (NGKeypadConsumeSuccess(item_number))
+		return 1;
 
 	item = &items[item_number];
 
@@ -403,10 +416,58 @@ void SwitchCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll) {
 			SwitchPos.z = bounds[4] - QUARTER_CLICK_SIZE;
 		}
 
+		// TEMP DEBUG (TRBiohazard typewriter repro): why does ACTION at a
+		// switch do nothing? Print Lara's delta against the bounds actually
+		// used - the Y pair is fixed at {0,0} in the original, so an item
+		// placed off Lara's floor can never pass.
+		if (const char* dbg_sw = T4P_GETENV("T4P_DEBUG_SWITCH_TRACE")) {
+			if (atoi(dbg_sw) == item_number) {
+				fprintf(stderr, "SWITCHTRACE: item=%d ocb=%d lara=(%d,%d,%d) item=(%d,%d,%d) "
+				        "delta=(%d,%d,%d) bounds x[%d,%d] y[%d,%d] z[%d,%d] test=%d\n",
+				        item_number, (int32_t)item->trigger_flags,
+				        l->pos.x_pos, l->pos.y_pos, l->pos.z_pos,
+				        item->pos.x_pos, item->pos.y_pos, item->pos.z_pos,
+				        l->pos.x_pos - item->pos.x_pos, l->pos.y_pos - item->pos.y_pos,
+				        l->pos.z_pos - item->pos.z_pos,
+				        SwitchBounds[0], SwitchBounds[1], SwitchBounds[2], SwitchBounds[3],
+				        SwitchBounds[4], SwitchBounds[5],
+				        (int32_t)TestLaraPosition(SwitchBounds, item, l));
+				fflush(stderr);
+			}
+		}
+
 		if (TestLaraPosition(SwitchBounds, item, l)) {
 			if (MoveLaraPosition(&SwitchPos, item, l)) {
+				// TRNG's numeric patch 0x40 at the exe's 0x4610A2 (1.3.0.7 0x100d5077):
+				// Lara has reached the switch - it is the item she uses (log 1206).
+				if (ng_script_is_trng)
+					NGStoreItemIndexUsedByLara(item_number);
+
 				// TRNG
 				MOD_GLOBAL_INFO *global_info = get_game_mod_global_info();
+
+				// TRNG keypad switch: OCB bit 0x4000 marks the switch as a
+				// keypad and the low bits are the key-code (0-9999) or
+				// 10000+N for single-key mode. The DLL tests this bit FIRST
+				// (0x100d5085), before the custom-animation OCB path, then
+				// calls ShowKeypad(2, ocb & 0x3fff, slot) and returns with
+				// CF=1, which makes the patched exe skip the whole
+				// Lara-animation block (tomb4.exe 0x4610AC -> 0x461171) -
+				// no switch animation, no AddActiveItem; the keypad UI runs
+				// instead (trng_keypad.cpp). Success comes back through
+				// SwitchTrigger, never through this function.
+				// Clearing IsMoving is a deliberate deviation: the real
+				// engine leaves it set (its keypad manager owns the input
+				// loop), and with it set the IsMoving||GeneralPtr arm would
+				// reopen the pad every 16 frames after a cancel for as long
+				// as Lara stands aligned.
+				if (global_info->trng_switch_extended_ocb && item->trigger_flags & 0x4000) {
+					NGKeypadOpen(item_number);
+					lara.IsMoving = 0;
+					lara.gun_status = LG_NO_ARMS;
+					return;
+				}
+
 				bool inverted_state = false;
 				if (global_info->trng_switch_extended_ocb && item->trigger_flags & 0x1000)
 					inverted_state = true;
@@ -549,7 +610,7 @@ void SwitchCollision2(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll) {
 
 	item = &items[item_number];
 
-	if (input & IN_ACTION && item->status == ITEM_INACTIVE && lara.water_status == LW_UNDERWATER &&
+	if (input & IN_ACTION && item->status == ITEM_INACTIVE && !NGAkyVMix01UseDisabled(item) && lara.water_status == LW_UNDERWATER &&
 	        lara.gun_status == LG_NO_ARMS && l->current_anim_state == AS_TREAD) {
 		if (TestLaraPosition(Switch2Bounds, item, l)) {
 			if (!item->current_anim_state || item->current_anim_state == 1) {
@@ -583,7 +644,7 @@ void UnderwaterSwitchCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* col
 	item = &items[item_number];
 
 	if (input & IN_ACTION && lara.water_status == LW_UNDERWATER && l->current_anim_state == AS_TREAD && l->anim_number == LARA_ANIM_TREAD &&
-	        lara.gun_status == LG_NO_ARMS && item->current_anim_state == 0 || lara.IsMoving && lara.GeneralPtr == item_number) {
+	        lara.gun_status == LG_NO_ARMS && item->current_anim_state == 0 && !NGAkyVMix01UseDisabled(item) || lara.IsMoving && lara.GeneralPtr == item_number) {
 		flag = 0;
 
 		if (TestLaraPosition(UnderwaterSwitchBounds, item, l)) {
@@ -634,7 +695,7 @@ void PulleyCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll) {
 		item->pos.y_rot = l->pos.y_rot;
 
 		if (TestLaraPosition(PulleyBounds, item, l)) {
-			if (item->item_flags[1]) {
+			if (item->item_flags[1] || NGAkyVMix01UseDisabled(item)) {
 				if (OldPickupPos.x != l->pos.x_pos || OldPickupPos.y != l->pos.y_pos || OldPickupPos.z != l->pos.z_pos) {
 					OldPickupPos.x = l->pos.x_pos;
 					OldPickupPos.y = l->pos.y_pos;
@@ -775,18 +836,32 @@ void TurnSwitchCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll) {
 	}
 
 	if (!flag) {
-		GlobalCollisionBounds[0] = -HALF_BLOCK_SIZE;
-		GlobalCollisionBounds[1] = HALF_BLOCK_SIZE;
-		GlobalCollisionBounds[2] = -HALF_BLOCK_SIZE;
-		GlobalCollisionBounds[3] = 0;
-		GlobalCollisionBounds[4] = -HALF_BLOCK_SIZE;
-		GlobalCollisionBounds[5] = HALF_BLOCK_SIZE;
-		ItemPushLara(item, l, coll, 0, 2);
-		GlobalCollisionBounds[0] = CLICK_SIZE;
-		GlobalCollisionBounds[1] = BLOCK_SIZE;
-		GlobalCollisionBounds[4] = -HALF_CLICK_SIZE;
-		GlobalCollisionBounds[5] = HALF_CLICK_SIZE;
-		ItemPushLara(item, l, coll, 0, 2);
+		// tomb4.exe 0x461A03: both pushes sit behind
+		// `coll->enable_baddie_push && TestBoundsCollide(item, l, coll->radius)`.
+		// The decompilation had dropped that gate, so the two GlobalCollisionBounds
+		// boxes pushed Lara whatever the switch's HEIGHT - ItemPushLara itself never
+		// tests Y. TestBoundsCollide does, against the item's real frame bounds, and
+		// that is what lets a level park a TURN_SWITCH flush under the floor until a
+		// puzzle unlocks it: Mists of Avalon's Dig Site wheel is moved 4 clicks down
+		// and 2 west at level start (TriggerGroup 8) and raised by TriggerGroup 42
+		// once the pole is in, and without this gate the buried switch's bar box
+		// (x 256..1024, z -128..128) stopped Lara half a click short of the
+		// PUZZLE_HOLE5 insertion point every frame until MoveLaraPosition gave up
+		// (log 578).
+		if (coll->enable_baddie_push && TestBoundsCollide(item, l, coll->radius)) {
+			GlobalCollisionBounds[0] = -HALF_BLOCK_SIZE;
+			GlobalCollisionBounds[1] = HALF_BLOCK_SIZE;
+			GlobalCollisionBounds[2] = -HALF_BLOCK_SIZE;
+			GlobalCollisionBounds[3] = 0;
+			GlobalCollisionBounds[4] = -HALF_BLOCK_SIZE;
+			GlobalCollisionBounds[5] = HALF_BLOCK_SIZE;
+			ItemPushLara(item, l, coll, 0, 2);
+			GlobalCollisionBounds[0] = CLICK_SIZE;
+			GlobalCollisionBounds[1] = BLOCK_SIZE;
+			GlobalCollisionBounds[4] = -HALF_CLICK_SIZE;
+			GlobalCollisionBounds[5] = HALF_CLICK_SIZE;
+			ItemPushLara(item, l, coll, 0, 2);
+		}
 	} else {
 		lara.IsMoving = 0;
 		lara.head_y_rot = 0;
@@ -825,7 +900,7 @@ void RailSwitchCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll) {
 	item = &items[item_number];
 
 	if (input & IN_ACTION && l->current_anim_state == AS_STOP && l->anim_number == LARA_ANIM_BREATH &&
-	        lara.gun_status == LG_NO_ARMS || lara.IsMoving && lara.GeneralPtr == item_number) {
+	        lara.gun_status == LG_NO_ARMS && !NGAkyVMix01UseDisabled(item) || lara.IsMoving && lara.GeneralPtr == item_number) {
 		if (item->current_anim_state == 1) {
 			l->pos.y_rot ^= 0x8000;
 
@@ -872,8 +947,7 @@ void RailSwitchCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll) {
 		return;
 	}
 
-	if (!lara.IsMoving)
-		ObjectCollision(item_number, l, coll);
+	ObjectCollision(item_number, l, coll);   // 0x461D1C: also while she walks into place (log 1054)
 }
 
 void JumpSwitchCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll) {
@@ -882,7 +956,7 @@ void JumpSwitchCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll) {
 	item = &items[item_number];
 
 	if (input & IN_ACTION && lara.gun_status == LG_NO_ARMS && (l->current_anim_state == AS_REACH || l->current_anim_state == AS_UPJUMP) &&
-	        l->gravity_status && l->fallspeed > 0 && !item->current_anim_state) {
+	        l->gravity_status && l->fallspeed > 0 && !item->current_anim_state && !NGAkyVMix01UseDisabled(item)) {
 		if (TestLaraPosition(JumpSwitchBounds, item, l)) {
 			AlignLaraPosition(&JumpSwitchPos, item, l);
 			l->anim_number = LARA_ANIM_LEAPSWITCH;
@@ -905,8 +979,10 @@ void CrowbarSwitchCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll) 
 	flag = 0;
 	item = &items[item_number];
 
-	if (input & IN_ACTION || GLOBAL_inventoryitemchosen == CROWBAR_ITEM && l->current_anim_state == AS_STOP &&
-	        l->anim_number == LARA_ANIM_BREATH && lara.gun_status == LG_NO_ARMS && !item->item_flags[0] ||
+	// The brackets are the exe's (0x461F7D..0x461FAB): without them ACTION alone was enough,
+	// whatever Lara was doing - shooting beside the switch opened the inventory (log 1054).
+	if ((input & IN_ACTION || GLOBAL_inventoryitemchosen == CROWBAR_ITEM) && l->current_anim_state == AS_STOP &&
+	        l->anim_number == LARA_ANIM_BREATH && lara.gun_status == LG_NO_ARMS && !item->item_flags[0] && !NGAkyVMix01UseDisabled(item) ||
 	        lara.IsMoving && lara.GeneralPtr == item_number) {
 		if (item->current_anim_state == 1) {
 			l->pos.y_rot ^= 0x8000;
@@ -973,7 +1049,8 @@ void CrowbarSwitchCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll) 
 				OldPickupPos.x = l->pos.x_pos;
 				OldPickupPos.y = l->pos.y_pos;
 				OldPickupPos.z = l->pos.z_pos;
-				SayNo();
+				if (!NGFlepExePatches()->no_crowbar_sayno_switch)   // FLEP, 0x4621A3 (log 742)
+					SayNo();
 			}
 		}
 	}
@@ -1009,6 +1086,8 @@ void FullBlockSwitchControl(int16_t item_number) {
 void CogSwitchControl(int16_t item_number) {
 	ITEM_INFO* item;
 
+	const bool cog_release = NGFlepExePatches()->cog_release_anim;
+
 	item = &items[item_number];
 	AnimateItem(item);
 
@@ -1016,6 +1095,13 @@ void CogSwitchControl(int16_t item_number) {
 		if (item->goal_anim_state == 1 && !(input & IN_ACTION)) {
 			lara_item->goal_anim_state = AS_STOP;
 			item->goal_anim_state = 0;
+		}
+
+		// FLEP "Fix cogwheel animation skip" (stub behind 0x4624F6, log 741):
+		// ACTION pressed again while the cog winds down takes it up again.
+		if (cog_release && item->goal_anim_state == 0 && (input & IN_ACTION)) {
+			lara_item->goal_anim_state = AS_COGSWITCH;
+			item->goal_anim_state = 1;
 		}
 
 		if (lara_item->anim_number == LARA_ANIM_COGSWITCHL && lara_item->frame_number == anims[LARA_ANIM_COGSWITCHL].frame_base + 10) {
@@ -1026,10 +1112,14 @@ void CogSwitchControl(int16_t item_number) {
 		item->current_anim_state = 0;
 		item->status = ITEM_INACTIVE;
 		RemoveActiveItem(item_number);
-		lara_item->anim_number = LARA_ANIM_STOP;
-		lara_item->frame_number = anims[LARA_ANIM_STOP].frame_base;
-		lara_item->current_anim_state = AS_STOP;
-		lara_item->goal_anim_state = AS_STOP;
+		// With the patch the four stores are NOPs (0x46256E..0x46259F): Lara's
+		// release animation (323) plays out instead of the snap to the stand.
+		if (!cog_release) {
+			lara_item->anim_number = LARA_ANIM_STOP;
+			lara_item->frame_number = anims[LARA_ANIM_STOP].frame_base;
+			lara_item->current_anim_state = AS_STOP;
+			lara_item->goal_anim_state = AS_STOP;
+		}
 		lara.gun_status = LG_NO_ARMS;
 	}
 }
@@ -1073,6 +1163,13 @@ void CogSwitchCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll) {
 				AddActiveItem(item_number);
 				item->status = ITEM_ACTIVE;
 				item->goal_anim_state = 1;
+				// The patch's stub behind 0x46275C: the cog starts on its turning
+				// animation at once.
+				if (NGFlepExePatches()->cog_release_anim) {
+					item->anim_number = objects[COG_SWITCH].anim_index + 1;
+					item->frame_number = anims[item->anim_number].frame_base;
+					item->current_anim_state = 1;
+				}
 
 				if (!door->Opened) {
 					AddActiveItem(int16_t(door_item - items));

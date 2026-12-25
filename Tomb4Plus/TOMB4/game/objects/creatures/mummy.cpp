@@ -9,6 +9,7 @@
 #include "../../lara.h"
 #include "../../control.h"
 #include "../../../tomb4/mod_config.h"
+#include "../../trng/trng_flep_patches.h"
 
 static BITE_INFO left_hand = { 0, 0, 0, 11 };
 static BITE_INFO right_hand = { 0, 0, 0, 14 };
@@ -142,9 +143,10 @@ void MummyControl(int16_t item_number) {
 				} else {
 					mummy->maximum_turn = DEGREES_TO_ROTATION(7);
 
+					// FLEP "Disable mummy follow block" (log 743) removes the stop.
 					if (info.distance < 0x900000)
 						item->goal_anim_state = 3;
-					else if (info.distance > 0x3100000)
+					else if (info.distance > 0x3100000 && !NGFlepExePatches()->mummy_no_stop_walk)
 						item->goal_anim_state = 1;
 				}
 
@@ -161,9 +163,12 @@ void MummyControl(int16_t item_number) {
 						item->goal_anim_state = 2;
 						break;
 					}
-				} else if (info.distance > 0x3100000)
-					item->goal_anim_state = 1;
-				else if (info.distance < 0x718E4)
+
+					// The exe (0x40AC38..0x40AC3F): beyond 7 sectors the mummy stops.
+					// The decompiled chain could not reach that store (log 743).
+					if (info.distance > 0x3100000 && !NGFlepExePatches()->mummy_no_stop_run)
+						item->goal_anim_state = 1;
+				} else if (info.distance < 0x718E4)
 					item->goal_anim_state = 4;
 
 				break;

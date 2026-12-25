@@ -15,13 +15,18 @@
 #include "switch.h"
 #include "lot.h"
 #include "../specific/3dmath.h"
+#include "trng/trng_flep_patches.h"
+#include "trng/trng_akyvmix.h"   // NGAkyVMix01UseDisabled (log 1302)
 
-static PHD_VECTOR CrowbarDoorPos = { -412, 0, 140 };
+// z is the exe's 256 (data 0x4ACC80); FLEP's "Fix Lara's crowbar door positioning"
+// makes it 140. Set from the game's image before each use (log 739; upstream had
+// the patched 140 for every game).
+static PHD_VECTOR CrowbarDoorPos = { -412, 0, 256 };
 static PHD_VECTOR PullDoorPos = { -201, 0, 322 };
 static PHD_VECTOR PushDoorPos = { 201, 0, -702 };
 static PHD_VECTOR KickDoorPos = { 0, 0, -917 };
 static PHD_VECTOR DoubleDoorPos = { 0, 0, 220 };
-static PHD_VECTOR UnderwaterDoorPos = { -251, -760, -46 };
+static PHD_VECTOR UnderwaterDoorPos = { -251, -540, -46 };   // 0x4ACC6C (the decomp: y -760 - log 1054)
 
 static int16_t CrowbarDoorBounds[] = {
 	-HALF_BLOCK_SIZE,
@@ -80,6 +85,9 @@ void ShutThatDoor(DOORPOS_DATA* d) {
 		if (d->block != NO_BOX) {
 			boxes[d->block].overlap_index |= BLOCKED;
 
+			if (NGFlepExePatches()->doors_keep_targets)   // 0x44D62D (log 1323)
+				return;
+
 			for (int16_t slot = 0; slot < MAXIMUM_BADDIES; slot++) {
 				cinfo = &baddie_slots[slot];
 				// T4Plus: additional check for NULL slots
@@ -101,6 +109,9 @@ void OpenThatDoor(DOORPOS_DATA* d) {
 
 		if (d->block != NO_BOX) {
 			boxes[d->block].overlap_index &= ~BLOCKED;
+
+			if (NGFlepExePatches()->doors_keep_targets)   // 0x44D67D (log 1323)
+				return;
 
 			for (int16_t slot = 0; slot < MAXIMUM_BADDIES; slot++) {
 				cinfo = &baddie_slots[slot];
@@ -142,11 +153,13 @@ void DoorControl(int16_t item_number) {
 				door->Opened = 1;
 			}
 		} else {
-			if (item->pos.y_pos < item->item_flags[2])
+			const int32_t closed_y = *(int32_t*)&item->item_flags[2];   // 32 bits, as it is stored (0x44D746)
+
+			if (item->pos.y_pos < closed_y)
 				item->pos.y_pos += 4;
 
-			if (item->pos.y_pos >= item->item_flags[2]) {
-				item->pos.y_pos = item->item_flags[2];
+			if (item->pos.y_pos >= closed_y) {
+				item->pos.y_pos = closed_y;
 
 #ifdef FLYCHEAT_NOCLIP
 				if (lara.water_status != LW_FLYCHEAT) {
@@ -328,7 +341,8 @@ void DoorCollision(int16_t item_num, ITEM_INFO* l, COLL_INFO* coll) {
 							OldPickupPos.x = l->pos.x_pos;
 							OldPickupPos.y = l->pos.y_pos;
 							OldPickupPos.z = l->pos.z_pos;
-							SayNo();
+							if (!NGFlepExePatches()->no_crowbar_sayno_door)   // FLEP, 0x44D97E (log 742)
+								SayNo();
 						}
 					}
 
@@ -343,6 +357,8 @@ void DoorCollision(int16_t item_num, ITEM_INFO* l, COLL_INFO* coll) {
 			}
 
 			GLOBAL_inventoryitemchosen = NO_ITEM;
+
+			CrowbarDoorPos.z = NGFlepExePatches()->crowbar_door_z;
 
 			if (MoveLaraPosition(&CrowbarDoorPos, item, l)) {
 				l->anim_number = LARA_ANIM_CROWBARDOOR;
@@ -403,7 +419,7 @@ void PushPullKickDoorCollision(int16_t item_num, ITEM_INFO* l, COLL_INFO* coll) 
 
 	item = &items[item_num];
 
-	if (input & IN_ACTION && l->current_anim_state == AS_STOP && l->anim_number == LARA_ANIM_BREATH && item->status != ITEM_ACTIVE &&
+	if (input & IN_ACTION && l->current_anim_state == AS_STOP && l->anim_number == LARA_ANIM_BREATH && item->status != ITEM_ACTIVE && !NGAkyVMix01UseDisabled(item) &&
 	        !l->gravity_status && lara.gun_status == LG_NO_ARMS || lara.IsMoving && lara.GeneralPtr == item_num) {
 		pull = 0;
 
@@ -467,7 +483,7 @@ void DoubleDoorCollision(int16_t item_num, ITEM_INFO* l, COLL_INFO* coll) {
 
 	item = &items[item_num];
 
-	if (input & IN_ACTION && l->current_anim_state == AS_STOP && l->anim_number == LARA_ANIM_BREATH && item->status != ITEM_ACTIVE &&
+	if (input & IN_ACTION && l->current_anim_state == AS_STOP && l->anim_number == LARA_ANIM_BREATH && item->status != ITEM_ACTIVE && !NGAkyVMix01UseDisabled(item) &&
 	        !l->gravity_status && lara.gun_status == LG_NO_ARMS || lara.IsMoving && lara.GeneralPtr == item_num) {
 		item->pos.y_rot ^= 0x8000;
 
@@ -500,7 +516,9 @@ void UnderwaterDoorCollision(int16_t item_num, ITEM_INFO* l, COLL_INFO* coll) {
 
 	item = &items[item_num];
 
-	if (input & IN_ACTION && item->status != ITEM_ACTIVE && l->current_anim_state == AS_TREAD && lara.water_status == LW_UNDERWATER &&
+	const bool disabled = NGAkyVMix01UseDisabled(item);
+
+	if (input & IN_ACTION && item->status != ITEM_ACTIVE && !disabled && l->current_anim_state == AS_TREAD && lara.water_status == LW_UNDERWATER &&
 	        lara.gun_status == LG_NO_ARMS || lara.IsMoving && lara.GeneralPtr == item_num) {
 		l->pos.y_rot ^= 0x8000;
 
@@ -524,7 +542,7 @@ void UnderwaterDoorCollision(int16_t item_num, ITEM_INFO* l, COLL_INFO* coll) {
 		}
 
 		l->pos.y_rot ^= 0x8000;
-	} else if (item->status == ITEM_ACTIVE)
+	} else if (item->status == ITEM_ACTIVE || disabled)
 		ObjectCollision(item_num, l, coll);
 }
 

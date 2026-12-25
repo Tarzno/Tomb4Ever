@@ -11,6 +11,8 @@
 #include "../../sphere.h"
 #include "../../effects.h"
 #include "../../lara.h"
+#include "../../../tomb4/mod_config.h"
+#include "../../trep/trep_extras.h"
 
 static BITE_INFO horseman_axe = { 0, 0, 0, 6 };
 static BITE_INFO horseman_lfoot = { 0, 0, 0, 14 };
@@ -70,6 +72,35 @@ void HorsemanControl(int16_t item_number) {
 		horseman = (CREATURE_INFO*)item->data;
 		angle = 0;
 
+		// T4P_DEBUG_HORSEMAN also traces the whole life of every horseman -
+		// every frame its hit points, state or animation changes. "It woke up
+		// and then vanished" needs the hit points, not the position: a
+		// horseman that reaches its death animation is removed by ACMD_KILL
+		// and leaves nothing behind to look at.
+		if (T4P_GETENV("T4P_DEBUG_HORSEMAN")) {
+			static int16_t last_hp[ITEM_COUNT] = {};
+			static int16_t last_state[ITEM_COUNT] = {};
+			static int16_t last_anim[ITEM_COUNT] = {};
+			static bool primed[ITEM_COUNT] = {};
+			if (!primed[item_number] || last_hp[item_number] != item->hit_points ||
+			    last_state[item_number] != item->current_anim_state ||
+			    last_anim[item_number] != item->anim_number) {
+				primed[item_number] = true;
+				last_hp[item_number] = item->hit_points;
+				last_state[item_number] = item->current_anim_state;
+				last_anim[item_number] = item->anim_number;
+				fprintf(stderr, "HORSEMAN gc=%u item=%d hp=%d state=%d goal=%d anim=%d (rel %d) pos=(%d,%d,%d) room=%d mounted=%d horse=%d enemy=%d lara_hp=%d\n",
+				        (uint32_t)GlobalCounter, (int32_t)item_number, (int32_t)item->hit_points,
+				        (int32_t)item->current_anim_state, (int32_t)item->goal_anim_state,
+				        (int32_t)item->anim_number, (int32_t)(item->anim_number - objects[HORSEMAN].anim_index),
+				        item->pos.x_pos, item->pos.y_pos, item->pos.z_pos, (int32_t)item->room_number,
+				        (int32_t)item->item_flags[1], (int32_t)item->item_flags[0],
+				        horseman && horseman->enemy ? (int32_t)(horseman->enemy - items) : -1,
+				        (int32_t)lara_item->hit_points);
+				fflush(stderr);
+			}
+		}
+
 		if (item2) {
 			room_number = item->room_number;
 			c = 341 * phd_cos(item2->pos.y_rot) >> W2V_SHIFT;
@@ -93,7 +124,7 @@ void HorsemanControl(int16_t item_number) {
 					item->current_anim_state = 16;
 
 					if (item->item_flags[0])
-						items[item->item_flags[0]].after_death = 1;
+						items[item->item_flags[0]].after_death = trep_extras.corpses_stay ? 1 : NGCorpseFadeStartValue();
 				}
 			} else {
 				item->hit_points = 100;
@@ -118,8 +149,10 @@ void HorsemanControl(int16_t item_number) {
 				larainfo.angle = info.angle;
 				larainfo.distance = info.distance;
 			} else {
-				z = horseman->enemy->pos.z_pos - item->pos.z_pos;
-				x = horseman->enemy->pos.x_pos - item->pos.x_pos;
+				// Lara, not his target (0x40833F..0x4083A0): these two decide whether her
+				// shots reach him. The decomp measured to the target (log 1054).
+				z = lara_item->pos.z_pos - item->pos.z_pos;
+				x = lara_item->pos.x_pos - item->pos.x_pos;
 				larainfo.angle = int16_t(phd_atan(z, x) - item->pos.y_rot);
 				larainfo.distance = SQUARE(x) + SQUARE(z);
 			}
@@ -127,14 +160,31 @@ void HorsemanControl(int16_t item_number) {
 			if (item->hit_status) {
 				item->hit_status = 0;
 
+				// TEMP DEBUG (horseman no-damage repro): every consumed hit with
+				// the full damage gate, so "he never takes damage" decomposes
+				// into out-of-arc / out-of-range / mounted-wrong-side / shield.
+				if (T4P_GETENV("T4P_DEBUG_HORSEMAN")) {
+					fprintf(stderr, "HORSEMAN HIT: angle=%d dist=%d state=%d on_horse=%d shield=%d hp=%d\n",
+					        (int32_t)larainfo.angle, (int32_t)larainfo.distance,
+					        (int32_t)item->current_anim_state, (int32_t)item->item_flags[1],
+					        (item->mesh_bits & 0x400) ? 1 : 0, (int32_t)item->hit_points);
+					fflush(stderr);
+				}
+
 				if (larainfo.angle < 12288 && larainfo.angle > -12288 && larainfo.distance < 0x400000) {
 					if (item->current_anim_state == 15 || larainfo.angle > 0 || !item->item_flags[1]) {
-						if (item->current_anim_state != 15 && (larainfo.angle > 0 || item->mesh_bits & 0x400)) {
+						// Shield gate (mesh 10 = 0x400): the original (tomb4.exe
+						// 0x4083FE) BLOCKS a front-left hit while the shield mesh is
+						// still PRESENT - branching to the 1-in-8 knock-the-shield-off
+						// path below - and damages only once it is gone. This test
+						// shipped inverted (present -> damage), which skipped the
+						// shield phase of the on-foot fight entirely.
+						if (item->current_anim_state != 15 && (larainfo.angle > 0 || !(item->mesh_bits & 0x400))) {
 							if (lara.gun_type == WEAPON_SHOTGUN) {
-								item->hit_points -= 10;
+								item->hit_points -= get_game_mod_enemy_damage(HORSEMAN, 1, 10);
 								item->hit_status = 1;
 							} else if (lara.gun_type == WEAPON_REVOLVER) {
-								item->hit_points -= 20;
+								item->hit_points -= get_game_mod_enemy_damage(HORSEMAN, 2, 20);
 								item->hit_status = 1;
 							} else
 								item->hit_points--;
@@ -159,6 +209,7 @@ void HorsemanControl(int16_t item_number) {
 				}
 			}
 
+			horseman->hurt_by_lara = false;   // 0x4084DC (log 1054)
 			GetCreatureMood(item, &info, true);
 			CreatureMood(item, &info, true);
 			angle = CreatureTurn(item, horseman->maximum_turn);
@@ -261,7 +312,7 @@ void HorsemanControl(int16_t item_number) {
 					}
 
 					if (!item2->flags && item2->touch_bits & 0x22000) {
-						lara_item->hit_points -= 150;
+						lara_item->hit_points -= get_game_mod_enemy_damage(HORSE, 1, 150);
 						lara_item->hit_status = 1;
 
 						if (item2->touch_bits & 0x2000)
@@ -274,10 +325,28 @@ void HorsemanControl(int16_t item_number) {
 
 					break;
 
+				case 12:
+				case 13:
+				case 14:
+					horseman->maximum_turn = 0;
+
+					if (abs(info.angle) < DEGREES_TO_ROTATION(3))
+						item->pos.y_rot += info.angle;
+					else if (info.angle < 0)
+						item->pos.y_rot -= DEGREES_TO_ROTATION(3);
+					else
+						item->pos.y_rot += DEGREES_TO_ROTATION(3);
+
+					// No break: the on-foot sword attacks FALL THROUGH into case 6's
+					// axe-hit test, exactly as tomb4.exe does (0x408B97 runs on into
+					// 0x408BCA). With a break here a horseman fighting on foot swung
+					// at Lara but never damaged her.
+					[[fallthrough]];
+
 				case 6:
 
 					if (!horseman->flags && item->touch_bits & 0x60) {
-						lara_item->hit_points -= 250;
+						lara_item->hit_points -= get_game_mod_enemy_damage(HORSE, 2, 250);
 						lara_item->hit_status = 1;
 						CreatureEffectT(item, &horseman_axe, 10, item->pos.y_rot, DoBloodSplat);
 						horseman->flags = 1;
@@ -291,7 +360,7 @@ void HorsemanControl(int16_t item_number) {
 				case 7:
 
 					if (!horseman->flags && item->touch_bits & 0x4000) {
-						lara_item->hit_points -= 100;
+						lara_item->hit_points -= get_game_mod_enemy_damage(HORSE, 3, 100);
 						lara_item->hit_status = 1;
 						CreatureEffectT(item, &horseman_lfoot, 3, item->pos.y_rot, DoBloodSplat);
 						horseman->flags = 1;
@@ -318,7 +387,12 @@ void HorsemanControl(int16_t item_number) {
 					horseman->maximum_turn = DEGREES_TO_ROTATION(3);
 					horseman->flags = 0;
 
-					if (horseman->reached_goal) {
+					// A horseman sent to an AI node in a level with no HORSE of his
+					// number: the exe mounts through a NULL horse here, and every
+					// mounted state goes on using it. He stays on foot instead - a
+					// horseman with no AI node never gets here (review round 2,
+					// entry 20; many installed levels place horsemen without horses).
+					if (horseman->reached_goal && item2) {
 						room_number = item->room_number;
 						item->item_flags[1] = 1;
 						item->ai_bits = 0;
@@ -350,20 +424,6 @@ void HorsemanControl(int16_t item_number) {
 
 					break;
 
-				case 12:
-				case 13:
-				case 14:
-					horseman->maximum_turn = 0;
-
-					if (abs(info.angle) < DEGREES_TO_ROTATION(3))
-						item->pos.y_rot += info.angle;
-					else if (info.angle < 0)
-						item->pos.y_rot -= DEGREES_TO_ROTATION(3);
-					else
-						item->pos.y_rot += DEGREES_TO_ROTATION(3);
-
-					break;
-
 				case 15:
 
 					if (lara.target != item || info.bite && info.distance < 0x718E4)
@@ -376,7 +436,7 @@ void HorsemanControl(int16_t item_number) {
 					horseman->maximum_turn = DEGREES_TO_ROTATION(3);
 
 					if (!item2->flags && item2->touch_bits & 0xA2000) {
-						lara_item->hit_points -= 150;
+						lara_item->hit_points -= get_game_mod_enemy_damage(HORSEMAN, 3, 150);
 						lara_item->hit_status = 1;
 
 						if (item2->touch_bits & 0x2000)
@@ -399,7 +459,7 @@ void HorsemanControl(int16_t item_number) {
 							lara_item->hit_points -= 250;
 						} else if (item->touch_bits & 0x400) {
 							CreatureEffectT(item2, &horseman_shield, 10, -1, DoBloodSplat);
-							lara_item->hit_points -= 150;
+							lara_item->hit_points -= get_game_mod_enemy_damage(HORSEMAN, 3, 150);
 						}
 
 						horseman->flags = 1;
@@ -427,7 +487,7 @@ void HorsemanControl(int16_t item_number) {
 
 		if (item2 && item->item_flags[1]) {
 			if (abs(rot - item->pos.x_rot) < CLICK_SIZE)
-				item->pos.x_rot = 0;
+				item->pos.x_rot = rot;   // 0x408CA1 (the decomp: 0 - the horse jerked level on every slope, log 1054)
 			else if (rot > item->pos.x_rot)
 				item->pos.x_rot += CLICK_SIZE;
 			else if (rot < item->pos.x_rot)

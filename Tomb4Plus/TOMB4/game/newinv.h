@@ -4,20 +4,53 @@
 int32_t LoadGame();
 int32_t SaveGame();
 void init_new_inventry();
+// The weapon key pressed again (specific/input.cpp): selects the next kind of ammunition
+// Lara carries for the weapon and gives its name, nullptr when there is no other.
+const char *T4PSelectNextAmmo(int32_t weapon);
+struct NG_HARPOON;
+// CUST_HARPOON at level load: the two crossbow entries and the crossbow's COMBINE option (log 781).
+void NGHarpoonApplyInventory(const NG_HARPOON* harpoon);
 void debounce_joystick();
 void DrawInventoryItemMe(INVDRAWITEM* item, int32_t shade, int32_t overlay, int32_t shagflag);
+void DrawSlotObject2D(int32_t object_number, uint32_t mesh_bits, int32_t x, int32_t y,
+                      int32_t distance, int16_t xrot, int16_t yrot, int16_t zrot);
 void DrawThreeDeeObject2D(int32_t x, int32_t y, int32_t num, int32_t shade, int32_t xrot, int32_t yrot, int32_t zrot, int32_t bright, int32_t overlay);
+
+// ClassicInventory pickup notifier — replaces the stock corner pickup display
+// while the plugin is active (see the block above NGCinvDrawPickups in newinv.cpp).
+void NGCinvPickupReset();
+bool NGCinvPickupPending();
+void NGCinvPickupDropAll();
+void NGCinvDrawPickups();
+
+// Caption under the pickup notifier — the item's inventory name, drawn only for
+// a TRNG flipeffect-48 (E)=1 grant. `px_micro`/`py_micro` are the notifier's own
+// position in TRNG micro units (0-1000). See its definition in newinv.cpp.
+void NGDrawPickupName(int32_t inv_index, bool show_name, int32_t px_micro, int32_t py_micro, int32_t alpha = 255);
 int32_t go_and_load_game();
 int32_t go_and_save_game();
 void insert_object_into_list_v2(int16_t num);
 void construct_combine_object_list();
 void insert_object_into_list(int16_t num);
 void construct_object_list();
+// A TRNG CombineItems= rule names this inventory index as one half (newinv.cpp).
+int32_t NGCombineRuleNamesItem(int32_t inv);
+// A TRNG CombineItems= rule PRODUCES this inventory index, so it can be taken
+// apart again (newinv.cpp).
+int32_t NGCombineRuleMakesItem(int32_t inv);
+// TRNG's inventory memory field 9 (the item's option flags, log 1188): the
+// entry as TRNG's table holds it, a script's write, and the per-level reset.
+int16_t NGInvOptionsGet(int32_t inv);
+void NGInvOptionsSet(int32_t inv, int16_t opts);
+void NGInvOptionsLevelReset();
 void handle_object_changeover(int32_t ringnum);
 void fade_ammo_selector();
 void spinback(uint16_t* cock);
 void update_laras_weapons_status();
 int32_t have_i_got_item(int16_t obj);
+// The game's own name for an object Lara can carry, by its slot; an empty text when the inventory has none (log 1294).
+const char *T4PInventoryName(int16_t object_number);
+void NGShowSightInHand(int32_t weapon);   // the revolver's / crossbow's sight just put on or taken off (log 1262)
 void combine_revolver_lasersight(int32_t flag);
 void combine_crossbow_lasersight(int32_t flag);
 void combine_PuzzleItem1(int32_t flag);
@@ -60,6 +93,19 @@ void draw_ammo_selector();
 void handle_inventry_menu();
 void draw_current_object_list(int32_t ringnum);
 int32_t S_CallInventory2();
+void TrepApplyInventoryTables(const uint8_t *rows, const uint8_t *options);   // a hand-patched exe's (log 1300)
+void TrepDrawDiaryPicture(int32_t shade);
+
+// True when the inventory/pause/load-save backdrop should be the frozen game
+// scene (captured into the offscreen framebuffer) rather than TRNG's flat
+// CUST_BACKGROUND picture - i.e. the authentic TR4 look, used unless the level
+// explicitly declares a flat inventory image. Consumed by S_DisplayMonoScreen.
+bool NGInventoryShouldShowGameScene();
+
+// Capture the frozen game world into the offscreen scene framebuffer (once),
+// so S_DisplayMonoScreen can blit it behind a world-freezing menu. Call once
+// per menu frame right before S_DisplayMonoScreen; it is cheap after the first.
+void NGCaptureGameSceneToMonoFB();
 
 extern INVOBJ inventry_objects_list[];
 extern int32_t GLOBAL_enterinventory;
@@ -210,6 +256,14 @@ enum invobj_types {
 	INV_EXAMINE1_ITEM,
 	INV_EXAMINE2_ITEM,
 	INV_EXAMINE3_ITEM,
+
+	// ClassicInventory's plugin-made items (CINV_ITEM_NEW1.., log 730). The
+	// plugin's item index is script id + 120 and its flipeffects name items by
+	// that index, so the slots sit exactly there: 119 is the plugin's NONE,
+	// 120 = NEW1. Empty (object_number -1) unless the level makes the item.
+	INV_CINV_NONE_PAD,
+	INV_CINV_NEW1_ITEM,
+	INV_CINV_NEW_LAST_ITEM = INV_CINV_NEW1_ITEM + 15,
 
 	NUM_INVOBJ
 };

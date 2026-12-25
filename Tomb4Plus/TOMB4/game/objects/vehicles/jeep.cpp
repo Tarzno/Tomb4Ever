@@ -15,6 +15,7 @@
 #include "../../tomb4fx.h"
 #include "../../items.h"
 #include "../../sound.h"
+#include "../../../specific/dxsound.h"
 #include "../../../specific/audio.h"
 #include "../../laraflar.h"
 #include "../../lot.h"
@@ -28,12 +29,17 @@
 #include "../../camera.h"
 #include "../../draw.h"
 #include "../../../specific/input.h"
+#include "../../trng/trng_akyvmix.h"
+#include "../../trng/trng_flep_patches.h"
+#include "../../trng/trng.h"
+#include "../../trng/trng_script_parser.h"   // ng_script_is_trng
 #include "../../laramisc.h"
 #include "../../../specific/file.h"
 #include "../../gameflow.h"
 
 #include "../../../tomb4/mod_config.h"
 #include "../../../tomb4/tomb4plus/t4plus_objects.h"
+#include "../../trep/trep_extras.h"
 
 static int16_t jroomies[22];
 static int8_t dont_exit_jeep = 0;
@@ -71,7 +77,15 @@ static int32_t GetOnJeep(int16_t item_number, COLL_INFO* coll) {
 
 	int16_t jeep_key_slot = get_game_mod_level_objects_info(gfCurrentLevel)->jeep_key_slot;
 
-	if (input & IN_ACTION || GLOBAL_inventoryitemchosen == jeep_key_slot) {
+	// FLEP keyless-entry patch (exe 0x466470): the key register is forced to
+	// NO_ITEM and the chosen-from-inventory alternative is jz'd away, so
+	// ACTION alone is required and sufficient - the inner chosen==key test
+	// below then passes as NO_ITEM==NO_ITEM.
+	bool flep_no_key = NGFlepExePatches()->jeep_no_key;
+	if (flep_no_key)
+		jeep_key_slot = NO_ITEM;
+
+	if (input & IN_ACTION || (!flep_no_key && GLOBAL_inventoryitemchosen == jeep_key_slot)) {
 		if (!(item->flags & IFL_INVISIBLE) && lara.gun_status == LG_NO_ARMS && lara_item->current_anim_state == AS_STOP &&
 		        lara_item->anim_number == LARA_ANIM_BREATH && !lara_item->gravity_status) {
 			if (abs(item->pos.y_pos - lara_item->pos.y_pos) < CLICK_SIZE && TestBoundsCollide(item, lara_item, 100)) {
@@ -118,7 +132,12 @@ static int32_t GetOnJeep(int16_t item_number, COLL_INFO* coll) {
 void DrawJeepExtras(ITEM_INFO* item) {
 	JEEPINFO* jeep;
 
-	if (lara.vehicle == NO_ITEM)
+	if (trep_extras.jeep_silent)   // 0x4665C8
+		return;
+
+	// Stock: Lara rides anything. TRNG: its own test, per DLL generation - see
+	// VehicleSpeedoIsDrawn in bike.cpp.
+	if (!VehicleSpeedoIsDrawn(item, JEEP))
 		return;
 
 	jeep = (JEEPINFO*)item->data;
@@ -126,6 +145,9 @@ void DrawJeepExtras(ITEM_INFO* item) {
 }
 
 static void TriggerExhaustSmoke(int32_t x, int32_t y, int32_t z, int16_t angle, int32_t velocity, int32_t thing) {
+	if (trep_extras.jeep_silent)   // 0x466AE8, 0x466B79 (eSSe +0xD38, log 1300)
+		return;
+
 	SPARKS* sptr;
 
 	sptr = &spark[GetFreeSpark()];
@@ -181,7 +203,22 @@ static void TriggerExhaustSmoke(int32_t x, int32_t y, int32_t z, int16_t angle, 
 	sptr->Size = sptr->dSize >> 1;
 }
 
+// T4P_DEBUG_JEEP - which of the ways a vehicle destroys itself fired? See the
+// same hook in bike.cpp; both vehicles have the identical set of branches and
+// they all look the same on screen (bang, Lara dead).
+const char *jeep_explode_reason = "unknown";
+
 void JeepExplode(ITEM_INFO* item) {
+	if (T4P_GETENV("T4P_DEBUG_JEEP")) {
+		fprintf(stderr, "JEEP EXPLODE (%s): item=%d room=%d roomflags=%#06x underwater=%d y=%d floor=%d fallspeed=%d lara_hp=%d\n",
+		        jeep_explode_reason, (int32_t)lara.vehicle, (int32_t)item->room_number,
+		        (uint32_t)room[item->room_number].flags,
+		        (room[item->room_number].flags & ROOM_UNDERWATER) ? 1 : 0,
+		        item->pos.y_pos, item->floor, (int32_t)item->fallspeed,
+		        (int32_t)lara_item->hit_points);
+		fflush(stderr);
+	}
+
 	if (room[item->room_number].flags & ROOM_UNDERWATER)
 		TriggerUnderwaterExplosion(item, 1);
 	else {
@@ -191,8 +228,10 @@ void JeepExplode(ITEM_INFO* item) {
 			TriggerExplosionSparks(item->pos.x_pos, item->pos.y_pos, item->pos.z_pos, 3, -1, 0, item->room_number);
 	}
 
-	ExplodingDeath2(lara.vehicle, -1, 256);
-	KillItem(lara.vehicle);
+	// As BikeExplode: the item's own number, not lara.vehicle (log 774).
+	const int16_t jeep_number = (int16_t)(item - items);
+	ExplodingDeath2(jeep_number, -1, 256);
+	KillItem(jeep_number);
 	item->status = ITEM_DEACTIVATED;
 	SoundEffect(SFX_EXPLOSION1, 0, SFX_DEFAULT);
 	SoundEffect(SFX_EXPLOSION2, 0, SFX_DEFAULT);
@@ -215,9 +254,13 @@ static int32_t JeepCheckGetOut() {
 		lara.vehicle = NO_ITEM;
 		lara.gun_status = LG_NO_ARMS;
 		if (mod_audio_info->outside_jeep_track >= 0) {
-			CurrentAtmosphere = (uint8_t)mod_audio_info->outside_jeep_track;
+			// The FLEP patch (exe 0x466ecc) NOPs only the S_CDPlay call; the
+			// atmosphere-variable stores above it still execute.
+			// The exe's own track where a game changed it (0x466EBE; log 745).
+			CurrentAtmosphere = NGFlepExePatches()->outside_jeep_track != 110 ? NGFlepExePatches()->outside_jeep_track : (uint8_t)mod_audio_info->outside_jeep_track;
 			IsAtmospherePlaying = true;
-			S_CDPlay(CurrentAtmosphere, 1);
+			if (!NGFlepExePatches()->jeep_no_dismount_track)
+				S_CDPlay(CurrentAtmosphere, 1);
 		}
 	}
 
@@ -253,7 +296,7 @@ static int32_t DoDynamics(int32_t height, int32_t fallspeed, int32_t* ypos, int3
 			*ypos = height;
 
 			if (fallspeed > 150)
-				lara_item->hit_points += int16_t(150 - fallspeed);
+				lara_item->hit_points += int16_t(get_game_mod_enemy_damage(JEEP, 1, 150) - fallspeed);
 
 			fallspeed = 0;
 		}
@@ -295,12 +338,23 @@ void JeepCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll) {
 	JEEPINFO* jeep;
 	int16_t ang;
 
-	if (l->hit_points <= 0 || lara.vehicle != NO_ITEM)
+	// `< 0` in the exe (0x46623A: cmp [edi+22h],bx / jl), as BikeCollision has it.
+	if (l->hit_points < 0 || lara.vehicle != NO_ITEM)
 		return;
 
 	item = &items[item_number];
 
 	if (GetOnJeep(item_number, coll)) {
+		if (T4P_GETENV("T4P_DEBUG_JEEP")) {
+			fprintf(stderr, "JEEP MOUNT: item=%d obj=%d room=%d roomflags=%#06x underwater=%d jeep=(%d,%d,%d) lara=(%d,%d,%d)\n",
+			        (int32_t)item_number, (int32_t)item->object_number, (int32_t)item->room_number,
+			        (uint32_t)room[item->room_number].flags,
+			        (room[item->room_number].flags & ROOM_UNDERWATER) ? 1 : 0,
+			        item->pos.x_pos, item->pos.y_pos, item->pos.z_pos,
+			        l->pos.x_pos, l->pos.y_pos, l->pos.z_pos);
+			fflush(stderr);
+		}
+
 		lara.vehicle = item_number;
 
 		if (lara.gun_type == WEAPON_FLARE) {
@@ -352,9 +406,12 @@ void JeepCollision(int16_t item_number, ITEM_INFO* l, COLL_INFO* coll) {
 		jeep->gear = 0;
 		item->flags |= IFL_TRIGGERED;
 		if (mod_audio_info->inside_jeep_track >= 0) {
-			CurrentAtmosphere = (uint8_t)mod_audio_info->inside_jeep_track;
+			// The FLEP patch (exe 0x466418) NOPs only the S_CDPlay call; the
+			// atmosphere-variable stores above it still execute.
+			CurrentAtmosphere = NGFlepExePatches()->inside_jeep_track != 98 ? NGFlepExePatches()->inside_jeep_track : (uint8_t)mod_audio_info->inside_jeep_track;   // 0x4663FD
 			IsAtmospherePlaying = true;
-			S_CDPlay(CurrentAtmosphere, 1);
+			if (!NGFlepExePatches()->jeep_no_mount_track)
+				S_CDPlay(CurrentAtmosphere, 1);
 		}
 	} else
 		ObjectCollision(item_number, l, coll);
@@ -532,11 +589,14 @@ static void AnimateJeep(ITEM_INFO* item, int32_t hitWall, int32_t killed) {
 					if (jeep->gear)
 						jeep->gear--;
 				} else if (dbinput & IN_SPRINT) {
-					if (jeep->gear < 1)
+					// Only on changing into reverse (0x46809E: `cmp cx,1 / jge` leaves): the decomp
+					// began it again with every press while in it (log 1057; states 7 and 8 too).
+					if (jeep->gear < 1) {
 						jeep->gear++;
 
-					if (jeep->gear == 1)
-						lara_item->goal_anim_state = 17;
+						if (jeep->gear == 1)
+							lara_item->goal_anim_state = 17;
+					}
 				} else if (input & IN_ACTION && !(input & IN_JUMP))
 					lara_item->goal_anim_state = 1;
 				else if (input & (IN_LSTEP | IN_LEFT))
@@ -599,15 +659,16 @@ static void AnimateJeep(ITEM_INFO* item, int32_t hitWall, int32_t killed) {
 					if (jeep->gear)
 						jeep->gear--;
 				} else if (dbinput & IN_SPRINT) {
-					if (jeep->gear < 1)
+					if (jeep->gear < 1) {
 						jeep->gear++;
 
-					if (jeep->gear == 1) {
-						lara_item->current_anim_state = 15;
-						lara_item->goal_anim_state = 15;
-						lara_item->anim_number = objects[T4PlusGetJeepExtraSlotID()].anim_index + 40;
-						lara_item->frame_number = anims[lara_item->anim_number].frame_base;
-						break;
+						if (jeep->gear == 1) {
+							lara_item->current_anim_state = 15;
+							lara_item->goal_anim_state = 15;
+							lara_item->anim_number = objects[T4PlusGetJeepExtraSlotID()].anim_index + 40;
+							lara_item->frame_number = anims[lara_item->anim_number].frame_base;
+							break;
+						}
 					}
 				} else if (input & (IN_RSTEP | IN_RIGHT))
 					lara_item->goal_anim_state = 1;
@@ -638,15 +699,16 @@ static void AnimateJeep(ITEM_INFO* item, int32_t hitWall, int32_t killed) {
 					if (jeep->gear)
 						jeep->gear--;
 				} else if (dbinput & IN_SPRINT) {
-					if (jeep->gear < 1)
+					if (jeep->gear < 1) {
 						jeep->gear++;
 
-					if (jeep->gear == 1) {
-						lara_item->current_anim_state = 14;
-						lara_item->goal_anim_state = 14;
-						lara_item->anim_number = objects[T4PlusGetJeepExtraSlotID()].anim_index + 41;
-						lara_item->frame_number = anims[lara_item->anim_number].frame_base;
-						break;
+						if (jeep->gear == 1) {
+							lara_item->current_anim_state = 14;
+							lara_item->goal_anim_state = 14;
+							lara_item->anim_number = objects[T4PlusGetJeepExtraSlotID()].anim_index + 41;
+							lara_item->frame_number = anims[lara_item->anim_number].frame_base;
+							break;
+						}
 					}
 				} else if (input & (IN_LSTEP | IN_LEFT))
 					lara_item->goal_anim_state = 1;
@@ -793,9 +855,12 @@ static void AnimateJeep(ITEM_INFO* item, int32_t hitWall, int32_t killed) {
 		}
 	}
 
-	if (room[item->room_number].flags & ROOM_UNDERWATER) {
+	// The stock water explosion, TRNG's swamp widening and FLEP's depth
+	// limit - see NGVehicleExplodesInWater (log 788).
+	if (NGVehicleExplodesInWater(item, true)) {
 		lara_item->goal_anim_state = 11;
 		lara_item->hit_points = 0;
+		jeep_explode_reason = "the vehicle's room is water deeper than the game allows";
 		JeepExplode(item);
 	}
 }
@@ -843,16 +908,17 @@ static int32_t UserControl(ITEM_INFO* item, int32_t height, int32_t* pitch) {
 					jeep->turn_rate = maxTurn;
 			}
 		} else if (jeep->velocity < 0) {
-			if (input & (IN_LSTEP | IN_LEFT)) {
-				jeep->turn_rate += turn;
-
-				if (jeep->turn_rate > maxTurn)
-					jeep->turn_rate = maxTurn;
-			} else if (input & (IN_RSTEP | IN_RIGHT)) {
+			// Backwards the right key is asked first (0x4689F6).
+			if (input & (IN_RSTEP | IN_RIGHT)) {
 				jeep->turn_rate -= turn;
 
 				if (jeep->turn_rate < -maxTurn)
 					jeep->turn_rate = -maxTurn;
+			} else if (input & (IN_LSTEP | IN_LEFT)) {
+				jeep->turn_rate += turn;
+
+				if (jeep->turn_rate > maxTurn)
+					jeep->turn_rate = maxTurn;
 			}
 		}
 
@@ -882,7 +948,7 @@ static int32_t UserControl(ITEM_INFO* item, int32_t height, int32_t* pitch) {
 				if (jeep->velocity <= -0x4000)
 					jeep->velocity = -0x4000;
 				else
-					jeep->velocity -= (abs(-0x4000 - jeep->velocity) >> 3) - 2;
+					jeep->velocity -= (abs(-0x4000 - jeep->velocity) >> 3) + 2;	// 0x468B0A (the decomp: - 2; log 1057)
 			}
 
 			jeep->velocity -= abs(item->pos.y_rot - jeep->move_angle) >> 6;
@@ -916,7 +982,8 @@ static int32_t UserControl(ITEM_INFO* item, int32_t height, int32_t* pitch) {
 		pos.y = -(HALF_CLICK_SIZE + (QUARTER_CLICK_SIZE / 4));
 		pos.z = -BLOCK_SIZE;
 		GetJointAbsPosition(item, &pos, 11);
-		TriggerDynamic(pos.x, pos.y, pos.z, 10, 64, 0, 0);
+		if (!trep_extras.jeep_silent)   // 0x468BEE
+			TriggerDynamic(pos.x, pos.y, pos.z, 10, 64, 0, 0);
 		item->mesh_bits = 0x27FFF;
 	} else
 		item->mesh_bits = 0x1BFFF;
@@ -938,13 +1005,18 @@ void JeepBaddieCollision(ITEM_INFO* item) {
 	jroomies[0] = item->room_number;
 	doors = room[item->room_number].door;
 
-	for (int32_t i = *doors++; i > 0; i--, doors += 16) {
+	// A portal-less room stores door == NULL (file.cpp), and stock tomb4
+	// skips this walk for one (0x4678D0: TEST EAX,EAX / JE). Kitten3's jeep
+	// race teleports the vehicle through exactly such rooms, so the guard is
+	// load-bearing, not defensive.
+	for (int32_t i = doors ? *doors++ : 0; i > 0; i--, doors += 16) {
 		for (j = 0; j < room_count; j++) {
 			if (jroomies[j] == *doors)
 				break;
 		}
 
-		if (j == room_count) {
+		// 22 entries, uncounted in the exe - see BikeBaddieCollision (log 774).
+		if (j == room_count && room_count < (int16_t)(sizeof(jroomies) / sizeof(jroomies[0]))) {
 			jroomies[room_count] = *doors;
 			room_count++;
 		}
@@ -956,6 +1028,12 @@ void JeepBaddieCollision(ITEM_INFO* item) {
 			obj = &objects[collided->object_number];
 
 			if (collided->collidable && collided->status != ITEM_INVISIBLE && collided != lara_item && collided != item) {
+				// The exe's jeep only: spikes that kill (the caller in traps.cpp) run the bike's routine (log 1300).
+				if (jeep && (collided->object_number == trep_extras.jeep_spares_slot ||
+				             collided->object_number == ROLLINGBALL && !trep_extras.jeep_hits_balls ||
+				             collided->object_number == TEETH_SPIKES && !trep_extras.jeep_hits_spikes))
+					continue;
+
 				if (collided->object_number == T4PlusGetEnemyJeepSlotID()) {
 					mycoll.coll_type = 0;
 					mycoll.radius = 400;
@@ -1019,13 +1097,15 @@ void JeepCollideStaticObjects(int32_t x, int32_t y, int32_t z, int16_t room_numb
 	jroomies[0] = room_number;
 	doors = room[room_number].door;
 
-	for (int32_t i = *doors++; i > 0; i--, doors += 16) {
+	// NULL for a portal-less room - see JeepBaddieCollision.
+	for (int32_t i = doors ? *doors++ : 0; i > 0; i--, doors += 16) {
 		for (j = 0; j < room_count; j++) {
 			if (jroomies[j] == *doors)
 				break;
 		}
 
-		if (j == room_count) {
+		// 22 entries, uncounted in the exe - see BikeBaddieCollision (log 774).
+		if (j == room_count && room_count < (int16_t)(sizeof(jroomies) / sizeof(jroomies[0]))) {
 			jroomies[room_count] = *doors;
 			room_count++;
 		}
@@ -1041,7 +1121,7 @@ void JeepCollideStaticObjects(int32_t x, int32_t y, int32_t z, int16_t room_numb
 
 			if (mesh->Flags & 1) {
 				MOD_LEVEL_STATIC_INFO* static_info = &get_game_mod_level_statics_info(gfCurrentLevel)->static_info[mesh->static_number];
-				if (static_info->large_objects_can_shatter) {
+				if (static_info->large_objects_can_shatter && NGShatterAllowsVehicle(mesh)) {
 					CollidedStaticBounds[2] = mesh->y + sinfo->y_maxc;
 					CollidedStaticBounds[3] = mesh->y + sinfo->y_minc;
 
@@ -1276,7 +1356,7 @@ int32_t JeepDynamics(ITEM_INFO* item) {
 	if (!jeep->velocity)
 		shift = 0;
 
-	jeep->rot_thing = int16_t((jeep->rot_thing + shift) >> 1);
+	jeep->rot_thing = int16_t((jeep->rot_thing + (int16_t)shift) >> 1);
 
 	if (abs(jeep->rot_thing) < 2)
 		jeep->rot_thing = 0;
@@ -1311,6 +1391,74 @@ int32_t JeepDynamics(ITEM_INFO* item) {
 	return anim;
 }
 
+// TRNG's headlight for a JEEP with OCB 1 (numeric patch 0xF0 at 0x4667A5 in
+// the jeep's control, DLL routine 0x100ce020; read in 1.3.0.7, log 830). It
+// runs only while Lara drives. While she gets in or out (states 9 and 10) the
+// torch flag is cleared and mesh 19 hidden; otherwise the DLL turns the item a
+// quarter in yaw and in roll, asks its "light at a joint" helper (0x10060f86)
+// for a torch beam from joint 0's (0, -350, 400) to 20 sectors further along z
+// at brightness 255, and for a yellow dynamic light of radius 16 at
+// (0, -300, 762), turns the item back and shows mesh 19 (the author's cone).
+// Patch 0xEE's "or add it to the jeep" comment is about this: the bike's beam
+// routine is never called for a jeep.
+// Followed to the letter, and measured here (The Cursed Conundrum, level 3): the
+// jeep's root frame is turned, and with the DLL's two quarter turns the lamp
+// comes out 398 ahead of the jeep's origin and 338 BELOW it, under the floor
+// the jeep stands on. From there the lamp (a spot light, log 1043) reaches the
+// walls and objects ahead but not the ground above it, which faces away.
+// Whether the original looks so was not seen. Nothing
+// hides mesh 19 before the first ride (no other writer in the DLL).
+static void JeepHeadlight(ITEM_INFO* item) {
+	PHD_VECTOR s, e, d;
+
+	if (lara_item->current_anim_state == 9 || lara_item->current_anim_state == 10) {
+		bLaraTorch = 0;
+		item->mesh_bits &= ~0x80000;
+		return;
+	}
+
+	item->pos.z_rot += 0x4000;
+	item->pos.y_rot += 0x4000;
+
+	s.x = 0;
+	s.y = -350;
+	s.z = 400;
+	GetJointAbsPosition(item, &s, 0);
+	e.x = 0;
+	e.y = -350;
+	e.z = 400 + (20 << 10);
+	GetJointAbsPosition(item, &e, 0);
+	LaraTorch(&s, &e, item->pos.y_rot, 255);
+
+	d.x = 0;
+	d.y = -300;
+	d.z = 762;
+	GetJointAbsPosition(item, &d, 0);
+	TriggerDynamic(d.x, d.y, d.z, 16, 255, 255, 0);
+
+	item->pos.y_rot -= 0x4000;
+	item->pos.z_rot -= 0x4000;
+	item->mesh_bits |= 0x80000;
+
+	if (T4P_GETENV("T4P_DEBUG_JEEP") && !(GlobalCounter & 31)) {
+		fprintf(stderr, "JEEP LIGHT: gc=%u jeep=(%d,%d,%d) y_rot=%d from=(%d,%d,%d) to=(%d,%d,%d) glow=(%d,%d,%d)\n",
+		        (uint32_t)GlobalCounter, item->pos.x_pos, item->pos.y_pos, item->pos.z_pos, (int32_t)item->pos.y_rot,
+		        s.x, s.y, s.z, e.x, e.y, e.z, d.x, d.y, d.z);
+		fflush(stderr);
+	}
+}
+
+// Nobody drives it any more: it does not go on at the old speed when Lara next gets on (AkyVMix01 flipeffect 532, log 1310).
+void JeepStandStill(ITEM_INFO* item) {
+	JEEPINFO* jeep = (JEEPINFO*)item->data;
+	if (jeep) {
+		jeep->velocity = 0;
+		jeep->unused1 = 0;
+		jeep->turn_rate = 0;
+		jeep->extra_rotation = 0;
+	}
+}
+
 void JeepControl(int16_t item_number) {
 	ITEM_INFO* item;
 	JEEPINFO* jeep;
@@ -1322,11 +1470,67 @@ void JeepControl(int16_t item_number) {
 	int16_t room_number, wheelRot, xRot, zRot;
 	static uint8_t ExhaustSmokeVel;
 
+	// Both of these routines drive `items[lara.vehicle]` rather than the item
+	// they were called for. That is fine while Lara is aboard, but a parked
+	// vehicle that ends up in the active list for any reason would run this
+	// with lara.vehicle == NO_ITEM, indexing items[-1] and then writing
+	// through whatever `data` pointer it found there. Bail out instead: a
+	// vehicle nobody is riding must not move.
+	if (lara.vehicle == NO_ITEM || item_number != lara.vehicle) {
+		return;
+	}
+
 	driving = -1;
 	killed = 0;
 	pitch = 0;
 	item = &items[item_number];
 	jeep = (JEEPINFO*)item->data;
+
+	// T4P_DEBUG_JEEP_OCB=<n> - gives the jeep Lara drives that OCB, every frame
+	// (a loaded save brings the level's own back). No installed jeep has OCB 1.
+	if (const char* dbg_ocb = T4P_GETENV("T4P_DEBUG_JEEP_OCB")) {
+		item->trigger_flags = (int16_t)atoi(dbg_ocb);
+	}
+
+	// T4P_DEBUG_JEEP - a once-a-second drive trace, enough to see headlessly
+	// whether injected input actually moves the vehicle. The SFX line answers
+	// "is the looped engine sound still alive on its backend channel" - a
+	// looped sample whose channel dies is never restarted by SoundEffect's
+	// same-sample path, so the slot can claim a sound that stopped long ago.
+	if (T4P_GETENV("T4P_DEBUG_JEEP") && !(GlobalCounter & 31)) {
+		fprintf(stderr, "JEEP DRIVE: gc=%u pos=(%d,%d,%d) room=%d velocity=%d gear=%d lara_state=%d lara_anim=%d\n",
+		        (uint32_t)GlobalCounter, item->pos.x_pos, item->pos.y_pos, item->pos.z_pos,
+		        (int32_t)item->room_number, jeep->velocity, (int32_t)jeep->gear,
+		        (int32_t)lara_item->current_anim_state, (int32_t)lara_item->anim_number);
+
+		for (int32_t sfx = SFX_JEEP_IDLE; sfx <= SFX_JEEP_MOVE; sfx += SFX_JEEP_MOVE - SFX_JEEP_IDLE) {
+			int32_t lut = sample_lut[sfx];
+			int32_t slot = -1;
+			int32_t alive = 0;
+
+			for (int32_t i = 0; i < MAX_VOICES; i++) {
+				if (LaSlot[i].nSampleInfo == lut) {
+					slot = i;
+					alive = S_SoundSampleIsPlayingOnChannel(i);
+					break;
+				}
+			}
+
+			int32_t cdx = item->pos.x_pos - camera.pos.x;
+			int32_t cdy = item->pos.y_pos - camera.pos.y;
+			int32_t cdz = item->pos.z_pos - camera.pos.z;
+			fprintf(stderr, "JEEP SFX: gc=%u sfx=%d lut=%d slot=%d backend_alive=%d vol=%d orig_vol=%d pitch=%d "
+			        "info_radius=%d info_volume=%d slot_dist=%d cam_d=(%d,%d,%d)\n",
+			        (uint32_t)GlobalCounter, sfx, lut, slot,
+			        alive, slot >= 0 ? LaSlot[slot].nVolume : -1,
+			        slot >= 0 ? LaSlot[slot].OrigVolume : -1,
+			        slot >= 0 ? LaSlot[slot].nPitch : -1,
+			        lut >= 0 ? (int32_t)sample_infos[lut].radius : -1,
+			        lut >= 0 ? (int32_t)sample_infos[lut].volume : -1,
+			        slot >= 0 ? LaSlot[slot].distance : -1, cdx, cdy, cdz);
+		}
+		fflush(stderr);
+	}
 	hitWall = JeepDynamics(item);
 	room_number = item->room_number;
 	floor = GetFloor(item->pos.x_pos, item->pos.y_pos, item->pos.z_pos, &room_number);
@@ -1338,8 +1542,14 @@ void JeepControl(int16_t item_number) {
 	room_number = item->room_number;
 	floor = GetFloor(item->pos.x_pos, item->pos.y_pos, item->pos.z_pos, &room_number);
 	h = GetHeight(floor, item->pos.x_pos, item->pos.y_pos, item->pos.z_pos);
-	TestTriggers(trigger_index, true, 0);
+	if (!trep_extras.jeep_no_heavy)   // eSSe +0xB18 (log 1300)
+		TestTriggers(trigger_index, true, 0);
 	TestTriggers(trigger_index, false, 0);
+
+	// A trigger under the jeep took Lara off it - see BikeControl (log 774).
+	if (lara.vehicle != item_number) {
+		return;
+	}
 
 	if (lara_item->hit_points <= 0) {
 		killed = 1;
@@ -1355,6 +1565,10 @@ void JeepControl(int16_t item_number) {
 			driving = -1;
 			hitWall = 0;
 		}
+	}
+
+	if (ng_script_is_trng && (item->trigger_flags & 1)) {
+		JeepHeadlight(item);
 	}
 
 	if (jeep->velocity || jeep->unused1) {
@@ -1398,14 +1612,37 @@ void JeepControl(int16_t item_number) {
 			xRot = (int16_t)phd_atan(1100, front_mid - hdiff);
 	}
 
-	zRot = (int16_t)phd_atan(350, hdiff - flPos.y);
+	zRot = (int16_t)phd_atan(CLICK_SIZE, hdiff - flPos.y);	// 256, half its width (0x4668EC; the decomp had the bike's 350, and it leaned too little - log 1057)
 	item->pos.x_rot += (xRot - item->pos.x_rot) >> 2;
-	item->pos.z_rot += (zRot - item->pos.z_rot) >> 2;
+	if (!trep_extras.jeep_no_lean)   // 0x466927 (log 1300)
+		item->pos.z_rot += (zRot - item->pos.z_rot) >> 2;
 
 	if (!(jeep->flags & 0x80)) {
 		if (room_number != item->room_number) {
 			ItemNewRoom(lara.vehicle, room_number);
 			ItemNewRoom(lara.item_number, room_number);
+		}
+
+		// A script forced Lara into an animation that is not one of the jeep's
+		// while she drives (see BikeControl's guard and T4PlusRiderAnimMirrors):
+		// the mirror below would index anims[] in front of the table. Same
+		// answer as the bike's - she keeps the forced animation where the
+		// script put her, the jeep is parked in its idle pose where it stands.
+		// The original has no defined behaviour here (log 762).
+		if (!T4PlusRiderAnimMirrors(T4PlusGetJeepSlotID(), T4PlusGetJeepExtraSlotID())) {
+			Log(1, "JeepControl: Lara's animation %d is not one of the jeep's rider set (from %d) - a script moved her off the jeep; dismounting (log 762)",
+			    (int32_t)lara_item->anim_number, (int32_t)objects[T4PlusGetJeepExtraSlotID()].anim_index);
+			NGLaraAnimWatchReport("JeepControl guard");
+			if (T4PlusObjectAnimCount(T4PlusGetJeepSlotID()) > 14) {
+				item->anim_number = objects[T4PlusGetJeepSlotID()].anim_index + 14;
+				item->frame_number = anims[item->anim_number].frame_base;
+			}
+			item->speed = 0;
+			jeep->velocity = 0;
+			lara.vehicle = NO_ITEM;
+			lara.gun_status = LG_NO_ARMS;
+			lara.hit_direction = -1;
+			return;
 		}
 
 		lara_item->pos.x_pos = item->pos.x_pos;
@@ -1416,8 +1653,18 @@ void JeepControl(int16_t item_number) {
 		lara_item->pos.z_rot = item->pos.z_rot;
 		AnimateJeep(item, hitWall, killed);
 		AnimateItem(lara_item);
-		item->anim_number = objects[T4PlusGetJeepSlotID()].anim_index + lara_item->anim_number - objects[T4PlusGetJeepExtraSlotID()].anim_index;
-		item->frame_number = lara_item->frame_number + anims[item->anim_number].frame_base - anims[lara_item->anim_number].frame_base;
+
+		// The water explosion inside AnimateJeep cleared lara.vehicle and killed
+		// the item. The exe carries on - it mirrors the animation onto the dead
+		// item, emits exhaust smoke and asks its get-off routine about
+		// items[-1], all without effect there; here that index is out of
+		// bounds, so the frame ends (log 788).
+		if (lara.vehicle == NO_ITEM)
+			return;
+		if (T4PlusRiderAnimMirrors(T4PlusGetJeepSlotID(), T4PlusGetJeepExtraSlotID())) {
+			item->anim_number = objects[T4PlusGetJeepSlotID()].anim_index + lara_item->anim_number - objects[T4PlusGetJeepExtraSlotID()].anim_index;
+			item->frame_number = lara_item->frame_number + anims[item->anim_number].frame_base - anims[lara_item->anim_number].frame_base;
+		}
 		camera.target_elevation = -5460;
 		camera.target_distance = 2048;
 
@@ -1428,10 +1675,12 @@ void JeepControl(int16_t item_number) {
 
 		camera.target_angle = (int16_t)jeep->camera_angle;
 
-		if (jeep->flags & 0x40 && item->pos.y_pos == item->floor) {
+		// Not a second time when AnimateJeep already blew it up - see BikeControl.
+		if (lara.vehicle != NO_ITEM && jeep->flags & 0x40 && item->pos.y_pos == item->floor) {
 			lara_item->mesh_bits = 0;
 			lara_item->hit_points = 0;
 			lara_item->flags |= IFL_INVISIBLE;
+			jeep_explode_reason = "landed with the fatal-fall flag (0x40) set";
 			JeepExplode(item);
 			return;
 		}

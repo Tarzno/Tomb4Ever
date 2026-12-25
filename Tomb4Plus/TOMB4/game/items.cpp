@@ -6,7 +6,15 @@
 #include "control.h"
 #include "effects.h"
 #include "lara.h"
+#include "trng/trng_globaltrigger.h"
+#include "trng/trng_animation.h"
+#include "trng/trng_add_effect.h"
 #include "../specific/platform.h"
+#ifdef __APPLE__
+#include <execinfo.h>
+#include <dlfcn.h>
+#include "trng/trng_flep_patches.h"
+#endif
 
 int16_t next_fx_active;
 int16_t next_item_active;
@@ -15,6 +23,11 @@ static int16_t next_fx_free;
 static int16_t next_item_free;
 
 void InitialiseItemArray(int16_t num) {
+	// The climbable-pushable raise records hold POINTERS into the previous
+	// level's floor grids - drop them before anything can undo through one.
+	extern void NGResetClimbablePushableRaises(void);
+	NGResetClimbablePushableRaises();
+
 	ITEM_INFO* item;
 
 	item = &items[level_items];
@@ -79,6 +92,17 @@ void KillItem(int16_t item_num) {
 	if (item == lara.target)
 		lara.target = 0;
 
+	// Drop any TRNG AddEffect attachments. This used to be done ONLY on the
+	// recycled-slot branch below, which left an exploded LEVEL creature's flame
+	// burning at the spot it died: KillItem never touches item->status, so a
+	// corpse stays ITEM_ACTIVE and NGUpdateAddEffects keeps emitting for it
+	// forever. TRBiohazard's "The Ruins" hangs AddEffect 5 (ADD_FLAME,
+	// CONTINUE_EMIT) on its four BADDY_2 fire devils, and killing one left its
+	// fire standing in the corridor - the same shape as the Kitten harpy
+	// leftover fire fixed in trng_tokyosu.cpp. Either way the item is gone from
+	// the world, so its effects go with it.
+	NGRemoveAllEffectsFromItem(item_num);
+
 	if (item_num < level_items)
 		item->flags |= IFL_CLEARBODY;
 	else {
@@ -95,9 +119,44 @@ int16_t CreateItem() {
 	if (item_num != NO_ITEM) {
 		items[item_num].flags = 0;
 		next_item_free = items[item_num].next_item;
+		// TRNG GT_CREATED_NEW_ITEM: this is the sole runtime item-spawn path
+		// (level-placed items are never allocated here), so record it as a
+		// "new item" for this frame's GlobalTrigger pass.
+		NGNotifyItemCreated(item_num);
+		NGAnimationSlotItemCreated(item_num);
 	}
 
 	return item_num;
+}
+
+// The free list as a map (log 897: the typed cheat DOOR walks the items in use, never a freed slot - a freed slot keeps
+// its object number, and activating it would put an item that is on the free list into the active list). The `!is_free`
+// test stops on a broken chain instead of looping.
+void GetFreeItemSlots(uint8_t* is_free) {
+	memset(is_free, 0, ITEM_COUNT);
+	for (int16_t i = next_item_free; i >= 0 && i < ITEM_COUNT && !is_free[i]; i = items[i].next_item)
+		is_free[i] = 1;
+}
+
+int32_t RoomHoldingItem(int16_t item_num) {
+	if (item_num < 0 || item_num >= ITEM_COUNT)
+		return -1;
+	auto holds = [item_num](int32_t room_num) {
+		int32_t n = 0;
+		for (int16_t i = room[room_num].item_number; i >= 0 && i < ITEM_COUNT && n < ITEM_COUNT; i = items[i].next_item, n++) {
+			if (i == item_num)
+				return true;
+		}
+		return false;
+	};
+	const int32_t own = items[item_num].room_number;
+	if (own >= 0 && own < number_rooms && holds(own))
+		return own;
+	for (int32_t r = 0; r < number_rooms; r++) {
+		if (r != own && holds(r))
+			return r;
+	}
+	return -1;
 }
 
 void InitialiseItem(int16_t item_num) {
@@ -244,6 +303,25 @@ void AddActiveItem(int16_t item_num) {
 	item = &items[item_num];
 	item->flags |= IFL_TRIGGERED;
 
+	// TEMP DEBUG (switch repro): backtrace whoever activates a watched item.
+	// T4P_DEBUG_WATCH_ITEM="195,196" (comma list of item indices).
+	if (const char* dbg_watch = T4P_GETENV("T4P_DEBUG_WATCH_ITEM")) {
+		char needle[16];
+		snprintf(needle, sizeof(needle), ",%d,", item_num);
+		char haystack[256];
+		snprintf(haystack, sizeof(haystack), ",%s,", dbg_watch);
+		if (strstr(haystack, needle)) {
+			fprintf(stderr, "WATCH: AddActiveItem(%d) obj=%d flags=%04x\n",
+			        item_num, item->object_number, item->flags);
+#ifdef __APPLE__
+			void* frames[16];
+			int32_t frame_count = backtrace(frames, 16);
+			backtrace_symbols_fd(frames, frame_count, fileno(stderr));
+#endif
+			fflush(stderr);
+		}
+	}
+
 	if (objects[item->object_number].control) {
 		if (!item->active) {
 			item->active = 1;
@@ -273,20 +351,50 @@ void ItemNewRoom(int16_t item_num, int16_t room_num) {
 
 	item = &items[item_num];
 
+	// T4P_DEBUG_ITEM_NEW_ROOM="<csv of item indices>" - every room change of
+	// those items, with the caller and whether the item was really found in
+	// the list of the room it CLAIMED to be in. An item whose room_number was
+	// written directly (not through here) is unlinked from nothing and then
+	// pushed onto a list it may already be on - and a room list with a cycle
+	// hangs PrintObjects forever (log 592).
+	bool dbg_watch = false;
+	if (const char* dbg = T4P_GETENV("T4P_DEBUG_ITEM_NEW_ROOM")) {
+		char buf[16];
+		snprintf(buf, sizeof(buf), ",%d,", (int32_t)item_num);
+		char csv[512];
+		snprintf(csv, sizeof(csv), ",%s,", dbg);
+		dbg_watch = strstr(csv, buf) != nullptr;
+	}
+	bool dbg_found_in_old = false;
+
 	if (item->room_number != 255) {
 		r = &room[item->room_number];
 		linknum = r->item_number;
 
-		if (linknum == item_num)
+		if (linknum == item_num) {
 			r->item_number = item->next_item;
-		else {
+			dbg_found_in_old = true;
+		} else {
 			for (; linknum != NO_ITEM; linknum = items[linknum].next_item) {
 				if (items[linknum].next_item == item_num) {
 					items[linknum].next_item = item->next_item;
+					dbg_found_in_old = true;
 					break;
 				}
 			}
 		}
+	}
+
+	if (dbg_watch) {
+		const char* caller = "?";
+		Dl_info info;
+		if (dladdr(__builtin_return_address(0), &info) && info.dli_sname)
+			caller = info.dli_sname;
+		fprintf(stderr, "ITEMNEWROOM: gc=%u item=%d obj=%d room %d -> %d found_in_old=%d pos=(%d,%d,%d) caller=%s\n",
+		        (uint32_t)GlobalCounter, (int32_t)item_num, (int32_t)item->object_number,
+		        (int32_t)item->room_number, (int32_t)room_num, (int32_t)dbg_found_in_old,
+		        item->pos.x_pos, item->pos.y_pos, item->pos.z_pos, caller);
+		fflush(stderr);
 	}
 
 	item->room_number = room_num;
@@ -330,6 +438,11 @@ int16_t CreateEffect(int16_t room_num) {
 		fx->next_active = next_fx_active;
 		next_fx_active = fx_num;
 		fx->shade = 0x4210;
+		// FLEP "Fix body parts persistence" (0x453E36, log 742).
+		if (NGFlepExePatches()->effect_flags_cleared) {
+			fx->flag1 = 0;
+			fx->flag2 = 0;
+		}
 	}
 
 	return fx_num;

@@ -5,6 +5,8 @@
 
 void InitialiseCamera();
 void MoveCamera(GAME_VECTOR* ideal, int32_t speed);
+void CameraSetLastIdeal(int32_t x, int32_t y, int32_t z, int16_t room_number, int16_t box_number);
+void CameraReseatAt(int32_t x, int32_t y, int32_t z, int16_t room_number);
 int32_t mgLOS(GAME_VECTOR* start, GAME_VECTOR* target, int32_t push);
 int32_t CameraCollisionBounds(GAME_VECTOR* ideal, int32_t push, int32_t yfirst);
 void LaraTorch(PHD_VECTOR* Soffset, PHD_VECTOR* Eoffset, int16_t yrot, int32_t brightness);

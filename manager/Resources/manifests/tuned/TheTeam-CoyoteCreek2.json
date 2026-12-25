@@ -1,0 +1,14 @@
+{
+    "global_info":{
+        "manifest_compatibility_version":1,
+        "game_name":"Coyote Creek 2",
+        "authors":"GMac, Titak, Cowboy, EssGee",
+        "release_date":"29/10/2012",
+        "game_user_dir_name":"TheTeam-CoyoteCreek2",
+        "trng_version_major":1,
+        "trng_version_minor":2,
+        "trng_version_maintainence":2,
+        "trng_version_build":6,
+        "trng_version_is_plus":false
+    }
+}
