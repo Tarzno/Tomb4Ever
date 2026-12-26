@@ -68,6 +68,8 @@ cp "$ENGINE" "$G/MacOS/tomb4ever-cli"
 cp "$SDL2_FILE" "$G/Frameworks/libSDL2-2.0.0.dylib"
 cp "$SDL3_FILE" "$G/Frameworks/libSDL3.dylib"
 chmod u+w "$G/MacOS/tomb4ever-cli" "$G/Frameworks/libSDL2-2.0.0.dylib" "$G/Frameworks/libSDL3.dylib"
+# The debugger's notes go (they name the folders of the Mac it was built on); the functions' names stay, a crash report needs them.
+strip -S "$C/MacOS/Tomb4Ever" "$G/MacOS/tomb4ever-cli" 2>/dev/null
 cp -R "${ENGINE:h}/shaders/metal" "$C/Resources/engine/shaders/metal"
 cp -R "$HERE/Resources/manifests" "$C/Resources/manifests"
 # The start-up pictures (tools/make_splash.sh makes them from <project>/resources/images) and the font over them.
@@ -185,6 +187,8 @@ for f in "$A/MacOS/Tomb4Ever" "$GA/Contents/MacOS/tomb4ever-cli" "$GA/Contents/F
     print -r -- "  ${f:t}: macOS $needs or later"
     [[ -n "$needs" ]] && is-at-least "$needs" "$MINIMUM" || { print -u2 "${f:t} needs macOS $needs, the app promises $MINIMUM"; exit 1; }
 done
-# The third: the engine starts with the libraries it has in there (no window; it only says which FFmpeg it would use).
+# The third: nothing in it may name the home folder of whoever built it.
+if /usr/bin/grep -rlaF "$HOME/" "$APP"; then print -u2 "the files above name $HOME"; exit 1; fi
+# The fourth: the engine starts with the libraries it has in there (no window; it only says which FFmpeg it would use).
 (cd "$A/Resources/engine" && "$GA/Contents/MacOS/tomb4ever-cli" INFO=ffmpeg > /dev/null 2>&1) || { print -u2 "the engine does not start inside the bundle"; exit 1; }
 print -r -- "== $APP  ($(du -sh "$APP" | cut -f1))"

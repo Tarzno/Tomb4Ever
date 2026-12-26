@@ -169,6 +169,8 @@ manager/make_app.sh                     # → the app, manager/build/Tomb4Ever.a
 The first line downloads the other libraries, in fixed versions, and the last one the two SDL libraries that go into the
 app. The first build takes a few minutes and about 4 GB of disk space.
 
+`manager/make_dmg.sh` packs the app into a disk image, `dist/Tomb4Ever-<version>-macos-arm64.dmg`.
+
 ### From the command line
 
 The engine also runs without the app. It uses the same savegames and settings, but makes no backups.
