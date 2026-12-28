@@ -1,31 +1,88 @@
-# Tomb4Plus
-## Extended open source Tomb Raider Level Editor reimplementation
-Tomb4Plus is a fork of Troye's [Tomb4](https://github.com/Trxyebeep/TOMB4) project, with the intention of extending the project to support the functionality of the Tomb Raider Level Editor and its associated binary-patched derivatives.
+# The engine of Tomb4Ever
 
-The intention is to provide backwards compatibility with as many custom Tomb Raider levels built on the Tomb Raider 4 engine as possible, as well as provide bug fixes and compatibility improvements for modern operating systems.
+This folder holds the engine: [Tomb4Plus](https://github.com/SaracenOne/Tomb4Plus) by SaracenOne, brought to macOS
+and changed since 2026 for [Tomb4Ever](../README.md). It runs custom levels made with the Tomb Raider Level Editor,
+and what authors added to them with TRNG, its plugins, FLEP, and TREP.
 
-### Goals
-Reimplement the functionality of Tomb Raider Level Editor with support for extended functionality from Tomb Raider Next Generation (TRNG), Tomb Raider Engine Patcher (TREP), FLEP (FLExible Patcher), and associated TRNG plugins.
+If you want to play, start with the [main page](../README.md): the app brings this engine along and sets everything
+up. This page is for people who build the engine, start it by hand, or change it.
 
-### Instructions
-* Before you run the program, you need a manifest file to be placed in the directory of the game you are attempting to run. You can download existing manifest files from [here](https://github.com/SaracenOne/tomb4_manifest_directory) or if you believe the engine has the features capable of running a particular custom level, you can attempt to generate your own manifest file with [this](https://github.com/SaracenOne/tomb4_feature_extractor) tool.
-* You can then run the custom level by either running the `tomb4plus_x64_release.exe` or `tomb4plus_x86_release.exe` (64-bit or 32-bit builds respectively) file in the game's directory, or running them with the `PATH="path/to/directory/"` command line argument.
-* When you first launch, you will see a setup screen. Choose your preferred settings and click the `okay` button. If you decide to run from the game's directory, you must also copy the `shaders` folder and corresponding `SDL2.dll` into the same location.
-* If you wish to see the setup screen again, run `tomb4plus_x64_release.exe` or `tomb4plus_x86_release.exe` with the `-SETUP` command line argument.
-* Some early custom levels will display warnings either ingame or in the readme file telling you to `ENABLE` or `DISABLE` volumetric fog effects. This was due to a limitation in the original engine which would restrict the usage of coloured distance fog if volumetric effects were enabled. The new renderer removes this limitation, so it is preferable to run the engine with volumetric effects `ENABLED` from now on. You should be able to safely ignore these warnings.
-* Unlike the original engine which stored configuration settings in the system registry, the new engine stores configuration options in an .ini file stored at `C:\Users\<YourName>\AppData\Roaming\Tomb4Plus\config.ini`. Likewise, savegames and screenshots are no longer stored in the game directory, but are instead stored in `C:\Users\<YourName>\AppData\Roaming\Tomb4Plus\game_data\<LevelName>\`. You can also run the executable in a directory with a file named `portable.txt` which will instead store configurations and saves in the exe's local directory if you would prefer.
-* Enjoy exploring the fascinating world of unofficial Tomb Raider content.
+* [USING.md](USING.md): starting the engine without the app, and every setting it knows
+* [CHANGELOG.md](CHANGELOG.md): what changed, in Tomb4Ever and before it in Tomb4Plus
+* [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): everything in here that is other people's work
 
-### Contributing
-Feel free to submit PRs for new features, bug fixes, and increased compatibility for TRLE levels. You can also submit issue reports, but due to the sheer scope of custom levels this engine is meant to support, please only submit issues reporting bugs found in either retail games, custom levels which use the vanilla tomb4.exe file or levels which are included in [this](https://github.com/SaracenOne/tomb4_manifest_directory) repository.
+## How it differs from Tomb4Plus
 
-The exception to this if you find an existing  implementation of a TRNG, FLEP, or TREP feature in this repository and you believe it to be implemented incorrectly. In such a case, please provide detailed instructions on how you believe it be inaccurate, and if possible, a minimum reproduction project (MRP) demonstrating exactly how the implementation is incorrect. MRPs will be highly valuable in testing the accuracy of this engine.
+The changes start from Tomb4Plus' branch `level_editor_v2` at commit `2aa15f6` (October 24th 2025), whose whole
+history is part of this repository.
 
-### License:
-This project is licensed under the GNU General Public License - see the [LICENSE](https://github.com/SaracenOne/TOMB4/blob/level_editor_v2/LICENSE) file for details
+| | Tomb4Plus | here |
+| :--- | :--- | :--- |
+| Runs on | Windows | macOS 14 or later on Apple silicon. The Windows code is still in the sources, but nobody builds or tests it here. |
+| Drawing | through bgfx | through bgfx, with Metal |
+| Program | `tomb4plus_x64_release.exe` | `tomb4ever-cli` |
+| Settings and savegames | `%APPDATA%\Tomb4Plus` | `~/Library/Application Support/Tomb4Ever` |
+| Manifest of a game | made with [tomb4_feature_extractor](https://github.com/SaracenOne/tomb4_feature_extractor) | written by the app, or by `tomb4ever-manifest`, a rewrite of that tool in Swift |
+| TRNG's plugins | support begun | rebuilt inside the engine, 27 of them; a game's own DLLs are never run |
+| Savegames | TRNG's format begun | TRNG's format in both directions: the Windows original loads ours, and ours loads its |
+| Shadow, climb-up delay, light on furniture, echo | the improved form in every game | as each game's own engine has them; the improved form is an option |
 
-The macOS port's changes are Copyright (C) 2026 Tarzno and Anthropic Claude, also under GPL-3.0. Every component
-from other projects, its licence and what a release must carry: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Taken out were only files for Windows: the program's resources and icon, and the Discord library.
+
+**If you are looking for a version for Windows,** use [Tomb4Plus](https://github.com/SaracenOne/Tomb4Plus) itself.
+
+## Building
+
+You need Xcode and two packages from [Homebrew](https://brew.sh): `brew install cmake sdl2-compat`. Then, from the
+top folder of the repository:
+
+```sh
+cmake -S Tomb4Plus -B Tomb4Plus/build -DCMAKE_BUILD_TYPE=Release
+cmake --build Tomb4Plus/build -j 8          # → Tomb4Plus/build/TOMB4/tomb4ever-cli
+```
+
+The source files are found by CMake when it is set up. After you add one, run the first line again.
+
+## Where things are
+
+| Folder | What |
+| :--- | :--- |
+| `TOMB4/game/` | the game itself, file by file as in the original: Lara, enemies, objects, camera, inventory, savegames |
+| `TOMB4/game/trng/` | TRNG's triggers, script commands, and savegame format; its plugins; FLEP's patches |
+| `TOMB4/game/trep/` | TREP: FURR scripts and eSSe |
+| `TOMB4/specific/` | window, drawing, sound, input, videos, settings, and what is special to macOS |
+| `TOMB4/tomb4/` | the game's manifest, the options, and what the app asks the engine for |
+| `TOMB4/shaders/` | the shaders; they are compiled with the engine |
+
+Comments often name a **log number** ("log 707") or a file in `docs/`. Those are the project's working notes. They are
+not part of the repository; what matters for the code stands in the comment itself.
+
+Many places can report what they do. `T4P_GETENV("T4P_DEBUG_...")` in the sources shows the name of the environment
+variable that turns a report on.
+
+## Contributing
+
+Bug reports and changes for this engine are welcome in
+[Tomb4Ever's issues](https://github.com/Tarzno/Tomb4Ever/issues), also for games that are not on the list of tested
+ones. Two rules decide how a feature is built:
+
+* **The original is the measure:** `tomb4.exe` as that game patched it, with the plugins it brings along. A guess that
+  looks right in one game is often wrong in the next.
+* **An error of the original may be corrected, its design is followed.**
+
+So the most helpful report says what the original does: the game, the level, a savegame from just before, and if you
+can, a picture from Windows. Please do not attach the game itself.
+
+What concerns Tomb4Plus on Windows belongs [there](https://github.com/SaracenOne/Tomb4Plus).
+
+## License
+
+This project is licensed under the GNU General Public License, version 3: see [LICENSE](LICENSE).
+
+Tomb4Plus is a fork of [TOMB4](https://github.com/Trxyebeep/TOMB4), Troye's open reimplementation of the engine of
+*Tomb Raider: The Last Revelation*. This port's changes are Copyright (C) 2026 Tarzno and Anthropic Claude, also under
+GPL-3.0. Every component from other projects, its license and what a release must carry:
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 This is an unofficial fan project, free of charge. The original game, Tomb Raider: The Last Revelation, was developed by Core Design Ltd.
 and published by Eidos Interactive. Today Tomb Raider and Lara Croft belong to Crystal Dynamics or its affiliates. The studio is part of

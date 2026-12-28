@@ -1,4 +1,89 @@
-# Tomb4Plus changelog
+# Changelog
+
+Tomb4Ever continues Tomb4Plus. Its own versions come first; below them stands what Tomb4Plus had done before.
+
+# Tomb4Ever
+
+## Not released yet
+
+- Directions in the app's hints, and in answers from Claude, are those of the game's own compass. They were wrong in
+  The Quest of Gold, Tomb Raider Redux, Tomb Raider - Biohazard, Movement at the Monastery, and Shadow of Darkness.
+- `config.ini` is written only when a setting has changed, and never in place: a second game that starts at the same
+  moment can no longer find it empty and put the standard settings into it. A setting the app takes out while a game
+  runs stays out, and a file that cannot be read is left alone.
+- The engine's own documents ([README](README.md), [USING](USING.md), and this one) describe Tomb4Ever.
+- The player's guide: the HEAL cheat needs the "Cheats" option.
+
+## [0.1](https://github.com/Tarzno/Tomb4Ever/releases/tag/v0.1) (December 26th 2026)
+
+The first release. What is new since Tomb4Plus:
+
+**On the Mac**
+
+- Runs natively on Apple silicon, macOS 14 or later, drawing with Metal.
+- An app that keeps the games in one library, sets them up, backs up savegames, and gives hints.
+- A settings window before the game (hold Ctrl), like the original's setup program.
+- Videos, played with the FFmpeg installed on the Mac.
+- Pictures with F12.
+- Settings and savegames are in `~/Library/Application Support/Tomb4Ever`. The program is called `tomb4ever-cli`.
+
+**TRNG**
+
+- Every flipeffect, action, and condition trigger and every animation command that is known of TRNG, up to version
+  1.3.1.0: among them diaries, the input box, keypads, elevators, demos, cutscene actors, mirrors, speech, the
+  binoculars' instruments, scaled objects, and the global triggers.
+- Its script commands, except four that no tested game uses: `SoundSettings=`, `LogItem=`, `DiagnosticType=`, and
+  `NewSoundEngine=DISABLED`. The log names them when a game does.
+- Its enemies, vehicles, and other objects.
+- Texts as TRNG draws them, with the fonts of the script or a clear font of the port's own.
+- Its savegame format, in both directions between Tomb4Ever and Windows.
+
+**Plugins,** rebuilt inside the engine: AkyVMix01, AkyVMix02, AkyVMix03, AODfanChocolateFanChronicles,
+AODfanChocolateFanTR1, AutomaticFov, BASS, Blade, Camera, ChocolateFanFlareSFX, ClassicInventory, Cleaner, Cranes,
+DesertEagle, Drones, FlexiblePatcher, Fog, footprints, Freeclimbing_Krystian, Kitten, MechWarrior, ObjectHelper,
+ParticleSystem, Rollingball, SW_Robot, TokyoSU, and Video.
+
+**FLEP and TREP**
+
+- FLEP's patches are read from the game's own files and followed, also those a level builder made by hand in
+  `tomb4.exe`.
+- FURR scripts, and eSSe with its script of its own (`SCRIPT2.DAT`).
+
+**Closer to the original**
+
+- Hundreds of the game's own routines were compared with `tomb4.exe`, and where they differed, corrected: movement,
+  enemies, vehicles, pushable blocks, camera, light, fog, water, sprites, and sound.
+- Lara's shadow, the delay before she pulls herself up, light on furniture, and echo are now as in each game. Before,
+  the improved form was on for every game; it is an option now.
+
+**Safer**
+
+- A savegame is written beside the old one and then takes its place, so a crash or a full disk costs nothing.
+- Damaged or unusual level files, scripts, and savegames are checked before they are used.
+
+**For other programs**
+
+- New arguments: `LOAD=`, `SETUP`, and some that answer a question without a window (see [USING](USING.md)).
+- Files that only the Windows version needs were taken out, among them the Discord library.
+
+# Tomb4Plus
+
+## After 0.2.2.0-alpha (August 2024 to October 2025, not released)
+
+Work on Tomb4Plus' branch `level_editor_v2`, on which Tomb4Ever is built. Put together from its history.
+
+- Moved the build to CMake and updated SDL2.
+- Began writing and reading TRNG's savegame format.
+- Moved timed TRNG effects (rotation, blocked and simulated keys) to progressive actions.
+- Added more TRNG triggers, among them attracting Lara up and down, and more arithmetic and variables.
+- Added FURR commands: INC_SPRINT, LARA_DRIP, ENVIRONMENT, IF_PRESSED, IF_NOT_PRESSED, IF_CARRY_GUNS,
+  IF_NOT_CARRY_GUNS, REMOVE_PISTOLS, SET_BINOCULARS, SET_CROWBAR.
+- Added the hydra, the doberman, and TR5's chef, and fixed the guardian.
+- Added hard collision for static objects, basic support for several mirrors, configurable raising blocks, settings
+  for cold breath, and custom font colors and line spacing.
+- Added an experimental TR5-style camera, hiding the screen, and seeking in music.
+- Fixed climbing around corners on ladders, pathfinding after a pushable block moved, climbable pushable blocks after a
+  savegame, alpha blending, and textures in some TRNG levels.
 
 ## [0.2.2.0-alpha](https://github.com/SaracenOne/Tomb4Plus/releases/tag/0.2.2.0-alpha) (August 13th 2024)
 

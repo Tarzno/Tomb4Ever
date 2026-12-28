@@ -228,6 +228,9 @@ README.txt                   the player's guide; the app shows it as its Help
 Images/                      pictures for this page
 ```
 
+More about the engine: [its own page](Tomb4Plus/README.md), [every option it has](Tomb4Plus/USING.md), and
+[what changed](Tomb4Plus/CHANGELOG.md), version by version.
+
 ## Credits
 
 Tomb4Ever stands on the work of many people:

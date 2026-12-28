@@ -886,9 +886,9 @@ circle," and "PSX" force one style on every game.
     NoFMV                       true = skip every video (no such line at
                                 first)
 
-Edit config.ini while the game is NOT running. It is rewritten at startup and
-again whenever you change something on an Options screen, so an edit made while
-the game is open can be lost.
+Edit config.ini while the game is NOT running. The game saves its settings
+when you change something on an Options screen and when it ends, so an edit
+made while it is open can be lost.
 
   VOLUMETRIC FX
   -------------
@@ -916,14 +916,14 @@ facing north, open the inventory and hold these letters:
     GUNS  on the small medipack    every weapon, unlimited ammunition
     BITS  on the large medipack    the level's items
     HELP  on Load                  next level
-    HEAL  on Save                  full health
 
 Some games switch them off or have them cut from their programs. The ring
 inventory has its own set (section 11).
 
-The "Cheats" switch on the extras pages does not touch these. It covers what
-this port added: the DOZY (fly) and STUF (all gear) cheats during play, and
-choosing a level on the title screen.
+The "Cheats" switch on the extras pages does not touch these. It covers what the
+original does not have: HEAL on Save in the inventory (full health), the DOZY
+(fly) and STUF (all gear) cheats during play, and choosing a level on the title
+screen.
 
 
 --------------------------------------------------------------------------------

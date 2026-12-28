@@ -1,136 +1,105 @@
-# tomb4 using guide
+# Using the engine
 
-## Installing:
+The [player's guide](../README.txt) explains how to play: keys, savegames, the narration font, and the settings worth
+knowing. This page completes it: how to start the engine without the app, and every option it has.
 
-## [Releases page](https://github.com/Trxyebeep/TOMB4/releases)
+## Starting a game without the app
 
-#### Steam/GoG version:
-1. Get the latest release package.
-2. Unzip the archive and copy over the contents to you TR4 folder, overwrite when prompted.
-3. Enjoy!
+The script at the top of the repository is the short way:
 
-#### CD version:
-1. Open your TR4 CD in file explorer to view its contents.
-2. Copy over the listed files into the folder you have TR4 installed:
-- Entire audio folder
-- Entire data folder
-- Entire fmv folder
-- SCRIPT.DAT
-- <language.dat> (whichever language your game version is in, typically English.dat or US/UK.dat
-3. Get the latest release package.
-4. Unzip the archive and copy over the contents to you TR4 folder, overwrite when prompted.
-5. Enjoy!
+```sh
+./run_trle.sh "<game folder>"                # play
+./run_trle.sh "<game folder>" 1920 1080      # in a window of this size
+./run_trle.sh "<game folder>" fullscreen
+./run_trle.sh --setup "<game folder>"        # with the settings window first
+```
 
-### The Times Exclusive level support:
-*The Times Exclusive level support has been added since V2.2.0*
+The game folder is the one with `script.dat` in it, often a folder called `Engine` inside the game. It needs a
+manifest, `game_mod_config.json`, which says what the engine has to turn on. The app writes it when you add a game.
+Without the app, this does:
 
-Download the archive provided in the releases section, it contains a playable package that contains everything you need to play the level,
-including a modified tomb4 executable made specifically for this level.
+```sh
+swift run -c release --package-path manager tomb4ever-manifest "<game folder>"
+```
 
-**Do NOT use the modified executable with the base game, and do NOT use the base game's executable with the Times level.**
+### The engine's own arguments
 
-------------------------
+`tomb4ever-cli` has to be started in the folder it was built in, because it looks for its shaders there.
 
-## New options menu:
-*accessible through the title options menu/pause options menu*
+| Argument | What it does |
+| :--- | :--- |
+| `PATH=<game folder>/` | the game to run |
+| `LOAD=<slot>` | start from that savegame |
+| `SETUP` | open the settings window first, as holding Ctrl does |
+| `NOFMV` | skip every video |
 
+These answer a question, show no window, and end. The app uses them. The answer is one line of JSON after a marker
+such as `T4P_INFO_JSON:`, among the lines of the log.
 
-### 1. FootPrints:
-- Toggles footprints on and off.
+| Argument | What it tells |
+| :--- | :--- |
+| `INFO=json` | the game's levels, and where its savegames are |
+| `INFO=ffmpeg` | which FFmpeg would play the videos |
+| `FACTS=<slot>`, `FACTS=:<level>` | what is in a level, as that savegame has it or as it was built |
+| `SAVE=info` | what is in the savegame named by the environment variable `T4P_SAVE_FILE` |
 
-### 2. Shadow Mode:
-Determines shadow shape
-- Original: Original octagon shape.
-- Circle: A flat semi-transparent circle.
-- Faded circle: A strong faded circle.
-- PSX: The PSX Sprite shadow.
+### Settings and savegames of their own
 
-### 3. Crawl Tilting:
-- Toggles Lara tilting while crawling on sloped surfaces.
-[video](https://user-images.githubusercontent.com/38836940/158032013-ac7a3a1c-4653-458f-9ba5-c73f5dd1207f.mp4)
+With an empty file called `portable.txt` in the folder the engine is started in, settings and savegames are kept there
+instead of in `~/Library/Application Support/Tomb4Ever`. That is useful for trying something out.
 
-### 4. Flexible crawling:
-- Toggles more responsive crawling with less freezes in Lara's moveset.
+## The options
 
-### 5. Fix climb up delay:
-- Fixes the 1 second delay for Lara's ledge climb up.
+At the bottom of the game's Options screen, **tomb4 options** opens two pages. What you choose is kept in `config.ini`,
+section `[tomb4]`, under the name in the last column. "As the game" means what the game's own `tomb4.exe` does.
 
-### 6. Gameover menu:
-- Toggles a PSX-like gameover menu after Lara dies.
+### First page
 
-### 7. Bar Mode:
-Determines the mode of the bars.
-- original: original TR4 bars.
-- TR5: TR5 bar colors.
-- PSX: PSX bar colors.
+| Option | Default | What it does | `config.ini` |
+| :--- | :--- | :--- | :--- |
+| Footprints | on | Lara leaves footprints where the ground takes them | `footprints` |
+| Shadow mode | as the game | Lara's shadow: original (eight sides), circle, faded circle, PSX, or as the game | `shadow_style` = 1, 2, 3, 4, 5 |
+| Crawl Tilting | on | Lara leans with the slope while she crawls | `crawltilt` |
+| Flexible Crawling | on | she can crawl on a moment sooner after stopping | `flex_crawl` |
+| Fix Climb Up Delay | off | on: she never waits before she pulls herself up from a ledge. Games with FLEP's patch for it do that anyway. | `no_climb_up_delay` |
+| Gameover Menu | on | a menu after Lara's death | `gameover` |
+| Bar Mode | Custom | colors of the bars: original, TR5, PSX, or Custom, which is as the game | `barMode` = 1, 2, 3, 4 |
+| Bar Positions | Custom | their places: original, improved (air and dash bar change places), PSX, or Custom, which is as the game | `bar_pos` = 1, 2, 3, 4 |
+| Enemy Bars | off | a health bar for the enemy Lara aims at | `enemy_bar` |
+| Cutscene Skipper | off | Esc skips cutscenes and runs quickly through flybys | `cutseq_skipper` |
+| Cheats | off | the extra cheats, see [below](#cheats) | `cheats` |
+| Loading text | on | the text on loading screens. Only in the retail game: custom levels have their own loading screens. | `loadtxt` |
+| Mono Screen Style | original | the picture behind the inventory: original (gray), TR5 (yellowish), or clear (in color) | `inv_bgM` = 1, 2, 3 |
+| Loadbar Style | TR4 | the loading bar: TR4 (large) or TR5 (small) | `tr5LB` = false, true |
 
-### 8. Bar Positions:
-Changes the positions of the bars on the screen.
-- original: original PC TR4 positions.
-![original](https://user-images.githubusercontent.com/38836940/158032144-a037fc78-06ab-4a18-baca-fce08499aa59.png)
-- improved: same as original but flips the positions of the air and dash bar.
-![improved](https://user-images.githubusercontent.com/38836940/158032157-e4aaf9c1-f63f-4eaa-8bd6-2ded821a3d93.png)
-- PSX: PSX bar positions.
-![psx](https://user-images.githubusercontent.com/38836940/158032158-a0a5fe72-c933-437b-a7f1-c0031553b223.png)
+### Second page
 
-### 9. Enemy bars:
-- Toggles the enemy health bar on and off.
+| Option | Default | What it does | `config.ini` |
+| :--- | :--- | :--- | :--- |
+| Look Transparency | default | Lara turns see-through when she looks around: default (as the game), on, or off | `ltransparency` = 1, 2, 3 |
+| Ammo Counter | off | a counter for the weapon in hand. Games that have a counter of their own show it anyway. | `ammo_counter` |
+| Ammotype Hotkeys | on | with a shotgun, grenade gun, or crossbow in hand, its number key changes the ammunition | `ammotype_hotkeys` |
+| Combat Cam Tilt | on | the camera tilts a little when Lara draws a weapon | `combat_tilt` |
+| Show Healthbar in Inventory | off | the health bar appears beside the medipacks | `inv_hpbar` |
+| Light Static Objects | off | on: flares, gun flashes, and fires light furniture and plants in every game, not only where the game does so | `light_static_objects` |
+| Reverb | as the game | room echo: off, or as the game | `reverb_mode` = 1, 2 |
+| Minimum Clip Range | 0 | the least distance, in squares, that is drawn. 0 leaves it to the level. | `minimum_clip_range` |
+| Bars Scale | 1.0 | size of the bars and texts on the screen | `UIScale` |
+| Freeze When Game Unfocused | on | the game pauses while another window has the keyboard | `hang_game_thread` |
+| Shade Inventory Items | default | on: light falls on the items in the inventory from one side; default and off: evenly, as in the original | `pickup_lighting` = 1, 2, 3 |
+| Volumetric Flash Grenades | default | how a flash grenade blinds: default, flash, volumetric, or both. It matters only with Volumetric FX. | `volumetric_flash_grenades` = 1, 2, 3, 4 |
 
-### 10. Cutscene skipper:
-- Toggles the cutscene skipper. (Keep in mind, normal flybies are not cutscenes!)
-*Skip cutscenes using the ESC button.*
+The other lines of `config.ini`, among them the narration font, the window, and the savegame folder, are explained in
+section 8 of the [player's guide](../README.txt).
 
-### 11. Cheats:
-Toggles ingame cheats on and off.
+### Cheats
 
-- DOZY: Flycheat. During DOZY, pressing Action emits a strong white light, and pressing Roll turns Lara around faster than directional buttons.
-- HEAL: Inventory cheat. Face north and select the savegame item. Fills Lara's healthbar.
+The original's cheats are always there, unless a game takes them away: face north, open the inventory, select the item,
+and hold the letters. **GUNS** on the small medipack, **BITS** on the large medipack, **HELP** on Load.
 
-*The rest lists the original cheats*
-- HELP: Inventory cheat. Face north and select the loadgame item. Skips the level.
-- BITS: Inventory cheat. Face north and select the large-med item. gives all items/keys present in the level.
-- GUNS: Inventory cheat. Face north and select the small-med item. gives all weapons and unlimited ammo.
+The option adds these:
 
-### 12. Loading text:
-Toggled the loading text in loading screens.
-
-### 13. mono screen style:
-Determines the style of the inventory/pause menu background.
-
-- original: original black and white.
-- TR5: The TR5 yellow-ish style.
-- Clear: Clear game screen as is, no color modification.
-
-### 14. loadbar style:
-Determines the style of the loading bar in the loading screens.
-
-- TR4: original big bar, like TR4.
-- TR5: small TR5 bar.
-
-### 15. look transparency:
-Toggles Lara going transparent when looking around.
-
-### 16. ammo counter:
-Toggles a weapon ammo counter on and off.
-
-### 17. ammotype hotkeys:
-Toggles the hotkeys that change the ammotypes.
-While having a weapon with multiple ammotypes equipped (eg. shotgun), tap its hotkey and the ammotype will change, and a text notification with the new ammotype will pop up on the screen.
-
-### 18. combat cam tilt:
-Toggles the camera slightly tilting up when taking out weapons.
-
-### 19. Inv healthbar:
-Toggles the healthbar appearing in the inventory when looking over the medipacks.
-
-### 20. static lighting:
-Toggles static lighting.
-
-### 21. Reverb:
-Toggles Reverb and allows choosing its room.
-
-### 22. Distance fog:
-Controls the distance at which vertices start to fade to black. Note: this value is in blocks/squares, meaning a value of 12 makes the distance fog start 12 game blocks away from the current camera position.
-
-### 23. Bars scale:
-Controls the scale of the bars. 1.0 being the original size.
+* **HEAL** in the inventory, on Save, in the same way: full health
+* **STUF**, held during play: every weapon, and ammunition without end
+* **DOZY**, held during play: Lara flies. Action gives light, Roll turns her around.
+* any level can be chosen on the title screen
