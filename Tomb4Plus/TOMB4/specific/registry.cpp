@@ -10,9 +10,16 @@
 
 #include <filesystem>
 #include <algorithm>
+#include <cerrno>
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 #include "SimpleIni.h"
 #include "platform.h"
+#include "function_stubs.h"   // Log
 #include "../tomb4/save_convert.h"
 #include "../game/trng/trng_arithmetic.h"   // NGPlayersVolume
 
@@ -25,18 +32,75 @@ bool section_just_created = false;
 
 static bool REG_Setup;
 
+// config.ini has several writers: this engine, another one started beside it, and the game manager. So (log 1352)
+//   * it is read afresh each time, not laid over what an earlier reading left in memory: a key that was taken out of
+//     the file in the meantime stays out;
+//   * it is written only when something changed. An ordinary start changes nothing;
+//   * it is written beside the file and renamed over it, as a savegame is (log 707): whoever reads finds the old file
+//     or the whole new one. It used to be opened in place, which empties it first - an engine that read it then found no
+//     settings and wrote the defaults over the player's;
+//   * a file that is there but cannot be read is left alone.
+static std::string config_file_bytes;     // the file as it was last read or written; empty: there is none
+static bool config_file_unreadable;
+
+static bool ReadConfigFile(std::string *bytes) {
+	bytes->clear();
+	FILE *file = fopen(config_file_path.c_str(), "rb");
+	if (!file)
+		return errno == ENOENT;   // none yet: a new installation
+	char part[4096];
+	size_t count;
+	while ((count = fread(part, 1, sizeof(part), file)) > 0)
+		bytes->append(part, count);
+	const bool whole = !ferror(file);
+	fclose(file);
+	return whole;
+}
+
+static bool WriteConfigFile(const std::string &bytes) {
+	std::error_code error;
+	std::filesystem::path target(config_file_path);
+	if (std::filesystem::is_symlink(target, error)) {   // the link stays, what it points to is replaced
+		const std::filesystem::path real = std::filesystem::canonical(target, error);
+		if (!error)
+			target = real;
+	}
+	// A name of this process's own: two engines may be writing at this moment.
+#ifdef _WIN32
+	const int32_t process = _getpid();
+#else
+	const int32_t process = getpid();
+#endif
+	const std::string temp = target.string() + "." + std::to_string(process) + ".tmp";
+	FILE *file = fopen(temp.c_str(), "wb");
+	if (!file)
+		return false;
+	bool written = fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size() && !ferror(file);
+	written = (fclose(file) == 0) && written;
+	if (written) {
+		std::filesystem::rename(temp, target, error);   // replaces an existing file on every system
+		written = !error;
+	}
+	if (!written)
+		remove(temp.c_str());
+	return written;
+}
+
 bool OpenRegistry(const char *section_key) {
 	config_file_path = platform_get_userdata_path() + "config.ini";
 
+	ini.Reset();
 	ini.SetUnicode();
 
-	SI_Error rc = ini.LoadFile(config_file_path.c_str());
-	if (rc >= 0) {
-		section_just_created = false;
-		if (!ini.SectionExists(section_key)) {
-			section_just_created = true;
-		}
+	config_file_unreadable = !ReadConfigFile(&config_file_bytes) ||
+	                         ini.LoadData(config_file_bytes.data(), config_file_bytes.size()) < 0;
+	if (config_file_unreadable) {
+		static bool said = false;
+		if (!said)
+			Log(1, "%s cannot be read - the settings are the standard ones and will not be saved", config_file_path.c_str());
+		said = true;
 	}
+	section_just_created = !config_file_unreadable && !ini.SectionExists(section_key);
 
 	current_section = section_key;
 
@@ -56,14 +120,20 @@ bool OpenGameRegistry(const char *game_dir_name) {
 void CloseRegistry() {
 	// A run without a window (CONVERT=, FACTS=) only reads the settings: it may stand beside a game that is
 	// being played or started, and two engines writing config.ini at once spoil it (logs 1293, 1294).
-	if (T4PConvertRuns())
+	if (T4PConvertRuns() || config_file_unreadable)
 		return;
 
-	std::string config_path = platform_get_userdata_path();
-
-	ini.SetUnicode();
-
-	ini.SaveFile((config_path + std::string("config.ini")).c_str());
+	std::string bytes;
+	if (ini.Save(bytes, true) < 0 || bytes == config_file_bytes)
+		return;
+	if (WriteConfigFile(bytes)) {
+		config_file_bytes = bytes;
+		return;
+	}
+	static bool said = false;
+	if (!said)
+		Log(1, "%s cannot be written - the settings are as they were", config_file_path.c_str());
+	said = true;
 }
 
 void REG_WriteLong(char* SubKeyName, uint32_t value) {
