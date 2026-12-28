@@ -45,6 +45,7 @@
 #include "../tomb4/mod_config.h"
 #include "cmdline.h"
 #include "platform.h"
+#include "../tomb4/compass_sense.h"   // log 1351
 
 #include "dirent.h"
 
@@ -734,6 +735,7 @@ bool LoadTextures(int32_t RTPages, int32_t OTPages, int32_t BTPages) {
 	}
 
 	pData = FileData;
+	T4PCompassKeepPages((const uint8_t*)FileData, (size_t)(RTPages + OTPages + BTPages) * skip * 0x10000);
 
 	Log(5, "RTPages %d", RTPages);
 	size = RTPages * skip * 0x10000;
@@ -1642,6 +1644,7 @@ bool LoadTextureInfos() {
 		t->v4 = float(tex.v4) * (1.0f / 65535.0F);
 	}
 
+	T4PCompassReadNeedle();
 	AdjustUV(val);
 	Log(5, "Created %d Texture Pages", nTextures - 1);
 	return true;

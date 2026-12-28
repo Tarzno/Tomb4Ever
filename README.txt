@@ -533,11 +533,13 @@ involved, and nothing is sent anywhere - unless you turn on "Ask Claude"
     lies.
 
 Places are given as "9 squares northeast, 2 higher," counted from where you
-saved, by the compass and straight through walls: they say where a thing is,
-not how to get there. Save beside the door you wonder about, and it is the
-first in the list. A door nothing is said about is scenery, or opens in a way
-the level's data does not tell - an event in a cutscene, for example. Some
-walkthroughs do not name the levels; then the whole text opens.
+saved and straight through walls: they say where a thing is, not how to get
+there. The direction is that of the game's own compass, in the inventory:
+the letter under the red end of the needle is the way Lara faces. Save
+beside the door you wonder about, and it is the first in the list. A door
+nothing is said about is scenery, or opens in a way the level's data does
+not tell - an event in a cutscene, for example. Some walkthroughs do not
+name the levels; then the whole text opens.
 
   ASKING CLAUDE
   -------------

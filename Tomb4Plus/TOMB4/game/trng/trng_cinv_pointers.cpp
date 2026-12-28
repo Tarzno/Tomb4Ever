@@ -355,3 +355,21 @@ NGCinvMeshTurn NGCinvMeshTurnOf(int32_t inv_index, int32_t mesh) {
 	}
 	return turn;
 }
+
+bool NGCinvCompassTurn(int32_t heading, int32_t mesh, int32_t *turn) {
+	Pointer pointer = DefaultPointer();
+	bool own_record = false, found = false;
+	for (const Compass &c : compass_records) {
+		if (c.level != (int32_t)gfCurrentLevel || c.item != INV_COMPASS_ITEM) continue;
+		own_record = true;
+		for (const Pointer &p : c.pointers) {
+			if (p.mesh != mesh || found) continue;
+			pointer = p;
+			found = true;
+		}
+	}
+	if ((own_record && !found) || pointer.mesh != mesh || pointer.axis != NG_CINV_AXIS_Y || pointer.target_group >= 0)
+		return false;
+	*turn = ToAngle(ToDegrees((uint16_t)(pointer.realistic_north ? -heading : heading)) - pointer.offset);
+	return true;
+}

@@ -214,6 +214,43 @@ public struct LevelFacts: Decodable, Equatable, Sendable {
         }
     }
 
+    /// How the game's own compass names the ways of the level (engine: `compass_sense.cpp`, log 1351): the letter under
+    /// the needle's red end while Lara faces that way. In most games north is where z grows and east where x grows; a
+    /// few turn the needle the other way round or have another needle.
+    public struct Compass: Decodable, Equatable, Sendable {
+        public enum Way: String, Decodable, Sendable {
+            case zUp = "+z", xUp = "+x", zDown = "-z", xDown = "-x"
+            /// In quarter turns, as `yaw` counts.
+            var quarter: Int {
+                switch self { case .zUp: 0; case .xUp: 1; case .zDown: 2; case .xDown: 3 }
+            }
+        }
+        public var north: Way
+        public var east: Way
+
+        public static let usual = Compass(north: .zUp, east: .xUp)
+
+        public init(north: Way, east: Way) { self.north = north; self.east = east }
+
+        public init(from decoder: Decoder) throws {
+            var list = try decoder.unkeyedContainer()
+            (north, east) = (try list.decode(Way.self), try list.decode(Way.self))
+            guard (north.quarter + east.quarter) % 2 == 1 else {
+                throw DecodingError.dataCorruptedError(in: list, debugDescription: "north and east on one line")
+            }
+        }
+
+        /// Facing north, she has east on her left.
+        public var isMirrored: Bool { (north.quarter + 1) % 4 != east.quarter }
+
+        /// A direction by the compass, from one in the level's own terms: a part of a whole turn, 0 where z grows and
+        /// 0.25 where x grows; back comes 0 for north and 0.25 for east.
+        public func turn(_ turn: Double) -> Double {
+            let fromNorth = turn - Double(north.quarter) / 4
+            return isMirrored ? -fromNorth : fromNorth
+        }
+    }
+
     /// The slot asked for; -1 for a level as it is built, and for a running game.
     public var slot: Int
     public var level: Int
@@ -224,15 +261,16 @@ public struct LevelFacts: Decodable, Equatable, Sendable {
     public var here: Bool
     /// Where Lara stands: where the game was saved, or where the level starts.
     public var lara: Place?
-    /// The way she faces: 65536 to a turn, 0 north, 16384 east.
+    /// The way she faces: 65536 to a turn, 0 where z grows, 16384 where x grows.
     public var yaw: Int?
+    public var compass: Compass
     /// Only from a running game.
     public var now: Now?
     /// The numbers of the secrets found since Lara came into the level, one bit each.
     public var secrets: Int?
     /// The keys, puzzle pieces and tools Lara carries.
     public var bag: [Carried]
-    /// Each room: x, z, lowest floor, highest ceiling, squares north, squares east, flags, its flipped twin.
+    /// Each room: x, z, lowest floor, highest ceiling, squares along z, squares along x, flags, its flipped twin.
     public var rooms: [[Int]]
     public var items: [Item]
     public var triggers: [Trigger]
@@ -241,7 +279,7 @@ public struct LevelFacts: Decodable, Equatable, Sendable {
     public var organizers: [String: [Int]]
 
     enum CodingKeys: String, CodingKey {
-        case slot, level, name, known, here, lara, yaw, now, secrets, bag, rooms, items, triggers, groups, globals, organizers
+        case slot, level, name, known, here, lara, yaw, compass, now, secrets, bag, rooms, items, triggers, groups, globals, organizers
     }
 
     public init(from decoder: Decoder) throws {
@@ -253,6 +291,8 @@ public struct LevelFacts: Decodable, Equatable, Sendable {
         here = try values.decode(Bool.self, forKey: .here)
         lara = try values.decodeIfPresent(Place.self, forKey: .lara)
         yaw = try values.decodeIfPresent(Int.self, forKey: .yaw)
+        // A level without a compass, or an engine from before log 1351, tells none.
+        compass = (try? values.decodeIfPresent(Compass.self, forKey: .compass)) ?? .usual
         now = try values.decodeIfPresent(Now.self, forKey: .now)
         secrets = try values.decodeIfPresent(Int.self, forKey: .secrets)
         bag = try values.decodeIfPresent([Carried].self, forKey: .bag) ?? []

@@ -172,7 +172,7 @@ private struct SecretHints: View {
                         .buttonStyle(.link)
                 } else {
                     ForEach(left) { secret in
-                        Bullet(text: HintText.way(from: here, to: secret.place!))
+                        Bullet(text: HintText.way(from: here, to: secret.place!, by: hints.facts.compass))
                     }
                 }
             }
@@ -212,7 +212,7 @@ private struct PickupHints: View {
         }
         if model.told(game, name) > 0, let here = hints.facts.lara {
             ForEach(things.prefix(limit(name))) { thing in
-                Bullet(text: "\(thing.name): \(HintText.way(from: here, to: thing.place))\(thing.carried ? ", carried by an enemy" : "")")
+                Bullet(text: "\(thing.name): \(HintText.way(from: here, to: thing.place, by: hints.facts.compass))\(thing.carried ? ", carried by an enemy" : "")")
             }
             if things.count > limit(name) {
                 Button("\(things.count - limit(name)) more") { model.tell(game, name) }.buttonStyle(.link)
@@ -271,7 +271,7 @@ private struct DoorRow: View {
                 Image(systemName: door.isTrapdoor ? "square.bottomhalf.filled" : "door.left.hand.closed")
                     .foregroundStyle(.secondary)
                     .frame(width: 16)
-                Text("\(door.isTrapdoor ? "Trapdoor" : "Door"), \(hints.facts.lara.map { HintText.way(from: $0, to: door.place) } ?? "")")
+                Text("\(door.isTrapdoor ? "Trapdoor" : "Door"), \(hints.facts.lara.map { HintText.way(from: $0, to: door.place, by: hints.facts.compass) } ?? "")")
                     .fixedSize(horizontal: false, vertical: true)
             }
             VStack(alignment: .leading, spacing: 3) {

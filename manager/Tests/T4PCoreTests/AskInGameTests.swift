@@ -44,6 +44,15 @@ final class AskInGameTests: XCTestCase {
         XCTAssertTrue(now.contains("Living enemies within 20 squares: none\n"), now)
     }
 
+    func testAMirroredCompassIsTold() throws {
+        let json = moment(items: [item(1, "enemy", x: 0, z: 5, status: 1, #","hp":20"#)])
+        XCTAssertFalse(LevelBrief(game: "Game", hints: LevelHints(try facts(json))).now.contains("mirrored"))
+        let now = LevelBrief(game: "Game", hints: LevelHints(try facts(json.replacingOccurrences(of: #""yaw":49152"#, with: #""yaw":49152,"compass":["-z","+x"]"#)))).now
+        XCTAssertTrue(now.contains("faces west; the player looks northwest.\n"), now)
+        XCTAssertTrue(now.contains("when Lara faces north, east is on her LEFT"), now)
+        XCTAssertTrue(now.contains("- 5 squares south\n"), now)
+    }
+
     func testTheCompass() {
         XCTAssertEqual([0, 0.06, 0.07, 0.25, 0.5, 0.75, 0.94, 0.999].map(HintText.compass),
                        ["north", "north", "northeast", "east", "south", "west", "north", "north"])

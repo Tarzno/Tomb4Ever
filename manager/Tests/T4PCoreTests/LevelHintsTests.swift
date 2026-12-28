@@ -126,7 +126,7 @@ final class LevelHintsTests: XCTestCase {
     }
 
     func testDirections() {
-        func way(_ x: Int, _ y: Int, _ z: Int) -> String { HintText.way(from: .init(room: 0, x: 0, y: 0, z: 0), to: .init(room: 1, x: x, y: y, z: z)) }
+        func way(_ x: Int, _ y: Int, _ z: Int) -> String { HintText.way(from: .init(room: 0, x: 0, y: 0, z: 0), to: .init(room: 1, x: x, y: y, z: z), by: .usual) }
         XCTAssertEqual(way(0, 0, 1024), "1 square north")
         XCTAssertEqual(way(5120, 0, 0), "5 squares east")
         XCTAssertEqual(way(-3072, 0, -3072), "4 squares southwest")
@@ -134,6 +134,27 @@ final class LevelHintsTests: XCTestCase {
         XCTAssertEqual(way(0, 2048, 0), "right here, 2 squares lower")
         XCTAssertEqual(way(200, 256, 100), "right here")
         XCTAssertEqual(way(0, 512, 2048), "2 squares north")   // a step is no storey
+    }
+
+    /// The compasses the games have (log 1351), each as its needle was seen in the game: +z, +x, -z, -x.
+    func testTheGamesOwnCompass() throws {
+        func compass(_ json: String) throws -> LevelFacts.Compass { try JSONDecoder().decode(LevelFacts.Compass.self, from: Data(json.utf8)) }
+        let ways = [(0, 1024), (1024, 0), (0, -1024), (-1024, 0)]
+        for (json, letters, mirrored) in [(#"["+z","+x"]"#, ["north", "east", "south", "west"], false),    // tomb4's own
+                                          (#"["-z","+x"]"#, ["south", "east", "north", "west"], true),     // The Quest of Gold
+                                          (#"["+z","-x"]"#, ["north", "west", "south", "east"], true),     // Redux, TRBiohazard, the Monastery
+                                          (#"["+x","+z"]"#, ["east", "north", "west", "south"], true)] {   // Shadow of Darkness
+            let by = try compass(json)
+            XCTAssertEqual(by.isMirrored, mirrored, json)
+            for (way, letter) in zip(ways, letters) {
+                XCTAssertEqual(HintText.way(from: .init(room: 0, x: 0, y: 0, z: 0), to: .init(room: 0, x: way.0, y: 0, z: way.1), by: by), "1 square \(letter)", json)
+            }
+        }
+        // The seventh sphere of The Quest of Gold's level 8 from the roof of the Portal: northwest, as the walkthrough has it.
+        XCTAssertEqual(HintText.way(from: .init(room: 0, x: 40000, y: -4096, z: 54000), to: .init(room: 0, x: 32256, y: -3530, z: 46592), by: try compass(#"["-z","+x"]"#)),
+                       "10 squares northwest")
+        XCTAssertThrowsError(try compass(#"["+z","-z"]"#))
+        XCTAssertThrowsError(try compass(#"["up","+x"]"#))
     }
 }
 

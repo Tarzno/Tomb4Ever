@@ -395,16 +395,16 @@ private struct Reading {
 
 public enum HintText {
     /// "12 squares northeast, 3 higher": the way from one place to another as the crow flies. A square is the
-    /// level's own floor square, 1024 of its units.
-    public static func way(from: LevelHints.Place, to: LevelHints.Place) -> String {
-        let east = Double(to.x - from.x) / 1024, north = Double(to.z - from.z) / 1024, up = Double(from.y - to.y) / 1024
-        let far = (east * east + north * north).squareRoot()
+    /// level's own floor square, 1024 of its units; the direction is what the game's compass calls it.
+    public static func way(from: LevelHints.Place, to: LevelHints.Place, by compass: LevelFacts.Compass) -> String {
+        let x = Double(to.x - from.x) / 1024, z = Double(to.z - from.z) / 1024, up = Double(from.y - to.y) / 1024
+        let far = (x * x + z * z).squareRoot()
         let height = abs(up) < 0.75 ? 0 : Int(up.rounded())   // half a square up is a step, no other storey
         var text: String
         if far < 0.8 {
             text = height == 0 ? "right here" : ""
         } else {
-            let name = compass(atan2(east, north) / (2 * .pi))
+            let name = self.compass(compass.turn(atan2(x, z) / (2 * .pi)))
             let squares = max(1, Int(far.rounded()))
             text = "\(squares) \(squares == 1 ? "square" : "squares") \(name)"
         }
@@ -473,7 +473,7 @@ public enum HintText {
             }
             var turns = [Turn(ask: "What opens it?", answer: "Lara forces it open with the crowbar. You do not have it\(hints.facts.known ? "" : " at the start").")]
             if let lying = hints.pickups.first(where: { $0.slot == crowbar }) {
-                turns.append(Turn(ask: "Where is the crowbar?", answer: sentence(way(from: here, to: lying.place) + (lying.carried ? ", carried by an enemy" : ""))))
+                turns.append(Turn(ask: "Where is the crowbar?", answer: sentence(way(from: here, to: lying.place, by: hints.facts.compass) + (lying.carried ? ", carried by an enemy" : ""))))
             }
             return turns
         }
@@ -522,7 +522,7 @@ public enum HintText {
         let places = kinds.filter { $0.cause.place != nil && !(door.needsSeveral && $0.cause.done) }
         if !places.isEmpty {
             let lines = places.map { entry -> String in
-                let text = sentence(way(from: here, to: entry.cause.place!) + (entry.count > 1 ? " - the nearest of \(entry.count)" : ""))
+                let text = sentence(way(from: here, to: entry.cause.place!, by: hints.facts.compass) + (entry.count > 1 ? " - the nearest of \(entry.count)" : ""))
                 return places.count == 1 && kinds.count == 1 ? text : "• " + sentence(short(entry.cause) + ": " + text.prefix(1).lowercased() + text.dropFirst())
             }
             turns.append(Turn(ask: "Where?", answer: lines.joined(separator: "\n")))
@@ -534,7 +534,7 @@ public enum HintText {
         for entry in kinds {
             guard case .lies(let lying)? = hints.key(for: entry.cause), let first = lying.first, asked.insert(first.slot).inserted else { continue }
             let more = lying.count > 1 ? " - the nearest of \(lying.count)" : ""
-            turns.append(Turn(ask: "Where is “\(first.name)”?", answer: sentence(way(from: here, to: first.place) + (first.carried ? ", carried by an enemy" : "") + more)))
+            turns.append(Turn(ask: "Where is “\(first.name)”?", answer: sentence(way(from: here, to: first.place, by: hints.facts.compass) + (first.carried ? ", carried by an enemy" : "") + more)))
         }
         return turns
     }

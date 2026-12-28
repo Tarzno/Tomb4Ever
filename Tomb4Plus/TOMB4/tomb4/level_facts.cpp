@@ -1,5 +1,6 @@
 #include "../tomb4/pch.h"
 #include "level_facts.h"
+#include "compass_sense.h"
 #include "../specific/platform.h"
 #include "../specific/function_stubs.h"
 #include "../specific/gamemain.h"
@@ -42,7 +43,8 @@
 //
 // "known": the state is the player's (a save holds this level); "here": the savegame was made in it. "lara" is
 // where she stands: where the game was saved, or - not "here" - where the level puts her at its start; "yaw" is the
-// way she faces (65536 to a turn, 0 = the way z grows, 16384 = the way x grows).
+// way she faces (65536 to a turn, 0 = the way z grows, 16384 = the way x grows). "compass": the ways that are north
+// and east on this game's compass, ["+z","+x"] in most (log 1351, compass_sense.cpp); left out where there is none.
 // Nothing is judged here: which lever opens which door is worked out by the asker (manager/Sources/T4PCore/
 // LevelFacts.swift) from four lists -
 //   items      every object of the level, with its kind, place and state,
@@ -440,6 +442,8 @@ std::string facts_json(int32_t slot, bool known, bool here, bool running) {
 		       std::to_string(lara_item->pos.y_pos) + "," + std::to_string(lara_item->pos.z_pos) + "]";
 		add(&out, "yaw", (uint16_t)lara_item->pos.y_rot);
 	}
+	if (const std::string compass = T4PCompassJson(); !compass.empty())
+		out += ",\"compass\":" + compass;
 	if (running && lara_item)
 		out += ",\"now\":" + now_json();
 	if (here) {

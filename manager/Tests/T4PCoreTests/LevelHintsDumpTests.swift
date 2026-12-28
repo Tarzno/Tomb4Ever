@@ -85,13 +85,13 @@ final class LevelHintsDumpTests: XCTestCase {
         var out = "\(facts.name) | slot \(facts.slot) | known \(facts.known) here \(facts.here) | Lara room \(here.room) \(here.x) \(here.y) \(here.z)\n"
         out += "bag: " + facts.bag.map { "\($0.name) x\($0.count)" }.joined(separator: ", ") + "\n"
         for door in hints.doors {
-            out += "\(door.isTrapdoor ? "TRAPDOOR" : "DOOR") \(door.id) room \(door.place.room) \(door.isOpen ? "OPEN" : "shut")\(door.needsCrowbar ? " crowbar" : "")\(door.needsSeveral ? " needs all" : "") - \(HintText.way(from: here, to: door.place))\n"
+            out += "\(door.isTrapdoor ? "TRAPDOOR" : "DOOR") \(door.id) room \(door.place.room) \(door.isOpen ? "OPEN" : "shut")\(door.needsCrowbar ? " crowbar" : "")\(door.needsSeveral ? " needs all" : "") - \(HintText.way(from: here, to: door.place, by: facts.compass))\n"
             for turn in HintText.turns(for: door, in: hints) {
                 out += "    \(turn.ask) \(turn.answer.replacingOccurrences(of: "\n", with: "\n        "))\n"
             }
         }
-        for secret in hints.secrets { out += "SECRET \(secret.id) found \(secret.found.map(String.init) ?? "?") - \(secret.place.map { HintText.way(from: here, to: $0) } ?? "?")\n" }
-        for thing in hints.pickups { out += "\(thing.isQuest ? "QUEST" : "supply") \(thing.name)\(thing.carried ? " (carried)" : "") - \(HintText.way(from: here, to: thing.place))\n" }
+        for secret in hints.secrets { out += "SECRET \(secret.id) found \(secret.found.map(String.init) ?? "?") - \(secret.place.map { HintText.way(from: here, to: $0, by: facts.compass) } ?? "?")\n" }
+        for thing in hints.pickups { out += "\(thing.isQuest ? "QUEST" : "supply") \(thing.name)\(thing.carried ? " (carried)" : "") - \(HintText.way(from: here, to: thing.place, by: facts.compass))\n" }
         out += "taken \(hints.pickupsTaken), to come \(hints.pickupsToCome)\n"
         return out
     }

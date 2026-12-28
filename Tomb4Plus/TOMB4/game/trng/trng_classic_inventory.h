@@ -632,6 +632,8 @@ void NGCinvReadStopwatchRecord(int32_t level, int16_t inv_index, const int16_t *
 void NGCinvPointersOpen();                           // the inventory opens
 void NGCinvPointersUpdate(uint32_t frames);          // once a frame while it is open; the game's clock in frames
 NGCinvMeshTurn NGCinvMeshTurnOf(int32_t inv_index, int32_t mesh);
+// The turn at rest of the current level's compass needle for a heading of Lara's (log 1351); false = that mesh points at a target or turns otherwise.
+bool NGCinvCompassTurn(int32_t heading, int32_t mesh, int32_t *turn);
 
 // CUST_CINV_HEALTH (cat 21), log 1259: items that change Lara's hit points, air and
 // poison, the two medipacks among them (trng_cinv_health.cpp). The reader takes the

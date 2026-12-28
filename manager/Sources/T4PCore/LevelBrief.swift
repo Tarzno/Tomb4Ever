@@ -131,7 +131,7 @@ public struct LevelBrief: Sendable {
     private var savegame: String {
         let facts = hints.facts
         guard let here = facts.lara else { return "Nothing is known of this level.\n" }
-        func way(_ place: LevelFacts.Place) -> String { HintText.way(from: here, to: place) }
+        func way(_ place: LevelFacts.Place) -> String { HintText.way(from: here, to: place, by: facts.compass) }
         func list(_ title: String, _ lines: [String], none: String? = nil) -> String {
             if lines.isEmpty { return none.map { "\n\(title): \($0)\n" } ?? "" }
             return "\n\(title):\n" + lines.map { "- \($0)\n" }.joined()
@@ -139,8 +139,8 @@ public struct LevelBrief: Sendable {
 
         var out = ""
         if let now = facts.now {
-            out += "The game is paused. Lara stands in this level" + (facts.yaw.map { " and faces \(Self.compass($0))" } ?? "")
-                + (now.look.map { "; the player looks \(Self.compass($0))" } ?? "") + ".\n"
+            out += "The game is paused. Lara stands in this level" + (facts.yaw.map { " and faces \(compass($0))" } ?? "")
+                + (now.look.map { "; the player looks \(compass($0))" } ?? "") + ".\n"
         } else if facts.here {
             out += "Lara stands where the game was saved, in this level.\n"
         } else if facts.known {
@@ -149,6 +149,9 @@ public struct LevelBrief: Sendable {
             out += "The player has no savegame in this level: everything is as at its start, and Lara stands there.\n"
         }
         out += "Places are counted from Lara, straight through walls, in squares (one square = a floor tile of about 2 m; higher / lower in squares too).\n"
+        if facts.compass.isMirrored {
+            out += "Directions are those of this game's own compass, which reads mirrored, as the walkthrough's do: when Lara faces north, east is on her LEFT and west on her right; when she faces east, north is on her right.\n"
+        }
         if let landmark, let section {
             out += "Of the things Lara has picked up in this level, the one the walkthrough mentions last is “\(landmark.name)”, in paragraph [\(landmark.paragraph - section.lowerBound)].\n"
         }
@@ -188,7 +191,7 @@ public struct LevelBrief: Sendable {
         return out
     }
 
-    private static func compass(_ yaw: Int) -> String { HintText.compass(Double(yaw) / 65536) }
+    private func compass(_ yaw: Int) -> String { HintText.compass(hints.facts.compass.turn(Double(yaw) / 65536)) }
 
     private static func state(_ now: LevelFacts.Now) -> String {
         func many(_ count: Int) -> String { count < 0 ? "as many as she likes" : String(count) }
@@ -211,7 +214,7 @@ public struct LevelBrief: Sendable {
             .sorted { (LevelHints.distance($0.place, here), $0.index) < (LevelHints.distance($1.place, here), $1.index) }
         var places: [(way: String, names: [String])] = []
         for thing in taken {
-            let way = HintText.way(from: here, to: thing.place)
+            let way = HintText.way(from: here, to: thing.place, by: hints.facts.compass)
             if places.last?.way == way { places[places.count - 1].names.append(thing.name) } else { places.append((way, [thing.name])) }
         }
         return places.prefix(12).map { "\(Self.counted($0.names)), \($0.way)" } + (places.count > 12 ? ["and more farther away, \(taken.count) things in all"] : [])
