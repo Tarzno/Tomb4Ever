@@ -287,9 +287,10 @@ To the right of the savegames the app tells about the game, in five parts:
     The time beside a level is the time you have spent in it. "over" means
     that you had played it before the game began to note your progress (with
     savegames imported from Windows, for example): that time is not known.
-    The game gets its green check by itself when its last level ends at the
-    title screen or the credits roll. Some games end in another way: check
-    "Completed" yourself. You can uncheck it again at any time.
+    The game gets its green check by itself when the level it ends in, the one
+    that leads to no other, brings you back to the title screen, or when the
+    credits roll. A few games end in another way: check "Completed" yourself.
+    You can uncheck it again at any time.
   * Hints. For when you are stuck; see section 5.
   * About. "Find on trle.net" looks the game up on trle.net and shows what it
     finds; you confirm the right one (or paste the address of the game's page

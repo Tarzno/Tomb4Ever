@@ -29,6 +29,17 @@ public struct LevelMap: Codable, Equatable, Sendable {
         return found.sorted()
     }
 
+    /// The levels a game can end in: those that lead to no other level (a finish there goes to the title). A
+    /// finish to the title anywhere else is a fall that some games punish that way. Empty when every level
+    /// leads on to another, as where the last one has a way back.
+    public func ends(levels: [Int], progress: GameProgress) -> Set<Int> {
+        let known = Set(levels)
+        return Set(levels.filter { level in
+            guard let ways = exits[level] else { return false }
+            return Set(ways).union(progress.levels[level]?.ledTo ?? []).intersection(known).subtracting([level]).isEmpty
+        })
+    }
+
     /// Asks the engine for every level of a game, a few at a time: about half a second a level. Nil when it
     /// could read none.
     public static func read(_ game: GameFolder, levels: [EngineInfo.Level], install: EngineInstall, atOnce: Int = 3) -> LevelMap? {

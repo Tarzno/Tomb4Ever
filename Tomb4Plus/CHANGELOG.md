@@ -17,6 +17,8 @@ Tomb4Ever continues Tomb4Plus. Its own versions come first; below them stands wh
   a game that is played in another order, like The Quest of Gold, far too many levels counted as completed. A level that
   begins again after a mistake no longer counts as finished, and a level without its file is not counted. A time that
   is not all of the time spent in a level says "over."
+- The app marks a game as completed by itself also when it ends before the last level of its script, as Tomb Raider Redux
+  and The Cherubim are Calling do. A completed mark that was taken off stays off.
 - The engine's own documents ([README](README.md), [USING](USING.md), and this one) describe Tomb4Ever.
 - The player's guide: the HEAL cheat needs the "Cheats" option.
 

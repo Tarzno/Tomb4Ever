@@ -483,11 +483,7 @@ final class AppModel: ObservableObject {
         picturesChanged += 1   // pictures taken while the app was in the background
         reloadSettings()   // the engine writes config.ini too, and it names the savegame folder
         games = readGames()
-        // A game played to its end since the last look gets its mark.
-        if adoptJournalCompletions() {
-            saveLibrary()
-            games = readGames()
-        }
+        markEndedGames()
         readMissingLevels()
         selection = selection.filter { id in games.contains { $0.id == id } }
         if let game = selected {
@@ -497,6 +493,13 @@ final class AppModel: ObservableObject {
         } else if !saveSelection.isEmpty {
             saveSelection = []
         }
+    }
+
+    /// A game played to its end since the last look gets its mark.
+    private func markEndedGames() {
+        guard adoptJournalCompletions() else { return }
+        saveLibrary()
+        games = readGames()
     }
 
     /// The library's games, each with its levels where the engine has read them before.
@@ -553,13 +556,19 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Asks the engine for the map (`LevelMap`) of every game in progress whose map is not known yet: only there
-    /// the order of play decides what is shown. Once per game, some seconds; not while a game runs.
+    /// The map (`LevelMap`) of this game is needed and can be had, and is not known yet: a game in progress - its
+    /// levels and its end go by it -, or a completed one whose journal may tell the day of its end.
+    func wantsMap(_ game: LibraryGame) -> Bool {
+        guard engine != nil, game.map == nil, let folder = game.folder, folder.hasManifest,
+              !levelsFailed.contains(folder.root.path), !mapsFailed.contains(folder.root.path) else { return false }
+        return game.status == .inProgress || (game.status == .completed && game.progress.lastTitleFinish != nil)
+    }
+
+    /// Asks the engine for the maps that are wanted. Once per game, some seconds; not while a game runs.
     func readMissingMaps() {
         guard let engine, !readingLevels, !isRunning else { return }
         let wanted = games.compactMap { game -> (GameFolder, [EngineInfo.Level])? in
-            guard game.status == .inProgress, game.map == nil, let levels = game.levels, let folder = game.folder,
-                  !mapsFailed.contains(folder.root.path) else { return nil }
+            guard wantsMap(game), let levels = game.levels, let folder = game.folder else { return nil }
             return (folder, levels)
         }
         guard let (folder, levels) = wanted.first else { return }
@@ -575,6 +584,7 @@ final class AppModel: ObservableObject {
                     } else {
                         self.mapsFailed.insert(folder.root.path)
                     }
+                    self.markEndedGames()
                     self.readMissingLevels()   // the next game
                 }
             }
@@ -914,7 +924,12 @@ final class AppModel: ObservableObject {
 
     func setCompleted(_ ids: Set<UUID>, _ completed: Bool) {
         for id in ids {
-            library.update(id) { $0.completed = completed }
+            let finish = games.first { $0.id == id }?.progress.lastTitleFinish?.wholeSeconds
+            library.update(id) {
+                $0.completed = completed
+                // A mark the player takes off stays off: what the journal holds by now does not set it again.
+                if !completed, let finish { $0.completionSeen = max(finish, $0.completionSeen ?? finish) }
+            }
         }
         saveLibrary()
         refresh()

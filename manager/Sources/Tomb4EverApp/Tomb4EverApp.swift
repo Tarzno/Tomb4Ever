@@ -255,7 +255,7 @@ enum WindowSnapshot {
     @MainActor static func reportInfo(_ game: LibraryGame) {
         let model = AppModel.shared
         let info = model.info[game.id]
-        let ended = game.progress.gameEnded(lastLevel: game.progress.lastLevel)
+        let ended = game.ended
         print("MANAGER_INFO: tab \(model.infoTab.rawValue) | completed \(game.entry.completed) | journal sessions \(game.progress.sessions) seconds \(game.progress.seconds) last level \(game.progress.lastLevel.map(String.init) ?? "-") ended \(ended.map { String(Int($0.timeIntervalSince1970)) } ?? "-") | narration \(model.narrationFont(game))")
         if let rows = model.levelRows(game) {
             print("MANAGER_INFO: levels \(rows.summary)")

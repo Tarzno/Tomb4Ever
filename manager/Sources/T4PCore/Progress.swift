@@ -169,13 +169,24 @@ public struct GameProgress: Equatable {
         return progress
     }
 
-    /// When the game was played to its end, as far as the journal can tell: the credits rolled, or
-    /// a level finish in the game's LAST level led to the title. (A finish to the title in an
-    /// earlier level is no end: some games send Lara there for a fall.)
-    public func gameEnded(lastLevel: Int?) -> Date? {
-        let atLast = titleFinishes.filter { $0.level == lastLevel }.map(\.date).max()
-        return [credits, atLast].compactMap { $0 }.max()
+    /// The levels a finish to the title ends the game in: by its map, or - without one, or where every level
+    /// leads on to another - the last of its script.
+    public func ends(levels: [EngineInfo.Level]?, map: LevelMap?) -> Set<Int> {
+        let playable = (levels ?? []).filter { $0.file != nil && $0.present }.map(\.index)
+        if let found = map?.ends(levels: playable, progress: self), !found.isEmpty { return found }
+        return Set([lastLevel ?? playable.last].compactMap { $0 })
     }
+
+    /// When the game was played to its end, as far as the journal can tell: the credits rolled, or
+    /// a level finish in one of the levels it can end in led to the title. (A finish to the title in
+    /// another level is no end: some games send Lara there for a fall.)
+    public func gameEnded(in ends: Set<Int>) -> Date? {
+        let atEnd = titleFinishes.filter { ends.contains($0.level) }.map(\.date).max()
+        return [credits, atEnd].compactMap { $0 }.max()
+    }
+
+    /// The last finish that led to the title, an end or not.
+    public var lastTitleFinish: Date? { titleFinishes.map(\.date).max() }
 }
 
 /// One level of a game as the info pane shows it.
@@ -213,7 +224,6 @@ public struct LevelRow: Equatable, Identifiable {
     public static func rows(levels: [EngineInfo.Level], map: LevelMap? = nil, progress: GameProgress, saves: [SaveGame],
                             completed: Bool) -> [LevelRow] {
         let playable = levels.filter { $0.file != nil }
-        let last = progress.lastLevel ?? playable.last(where: \.present)?.index
         var rows = playable.map { level -> LevelRow in
             let name = EngineText.decoded(level.name)
             return LevelRow(index: level.index, name: name, present: level.present, state: .notReached,
@@ -228,10 +238,11 @@ public struct LevelRow: Equatable, Identifiable {
             if seen.contains(key) { rows[i].saves = 0 } else { seen.append(key) }
         }
 
-        let ended = progress.gameEnded(lastLevel: last) != nil
+        let ends = progress.ends(levels: levels, map: map)
+        let endedIn = Set(progress.titleFinishes.filter { ends.contains($0.level) || $0.date == progress.credits }.map(\.level))
         for i in rows.indices {
             let journal = progress.levels[rows[i].index]
-            let finishedHere = (journal?.finishes ?? 0) > 0 || (rows[i].index == last && ended)
+            let finishedHere = (journal?.finishes ?? 0) > 0 || endedIn.contains(rows[i].index)
             if finishedHere {
                 rows[i].state = .completed
             } else if (journal?.visits ?? 0) > 0 || rows[i].saves > 0 {

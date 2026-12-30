@@ -71,13 +71,13 @@ final class InfoTests: XCTestCase {
 
     func testAFinishToTheTitleEndsTheGameOnlyInItsLastLevel() {
         // Level 2 led to the title: a fall, not the end (The Quest of Gold floors its pits that way).
-        XCTAssertNil(GameProgress.parse(Self.journal).gameEnded(lastLevel: 3))
+        XCTAssertNil(GameProgress.parse(Self.journal).gameEnded(in: [3]))
         let ended = GameProgress.parse(Self.journal + "\n{\"t\":2300,\"e\":\"left\",\"level\":3,\"how\":\"finished\",\"to\":0}\n")
-        XCTAssertEqual(ended.gameEnded(lastLevel: ended.lastLevel), Date(timeIntervalSince1970: 2300))
-        XCTAssertNil(ended.gameEnded(lastLevel: nil))
+        XCTAssertEqual(ended.gameEnded(in: ended.ends(levels: nil, map: nil)), Date(timeIntervalSince1970: 2300))
+        XCTAssertNil(ended.gameEnded(in: []))
         // The credits are the end wherever they roll.
         let credits = GameProgress.parse("{\"t\":5,\"e\":\"level\",\"level\":4,\"name\":\"x\",\"how\":\"new\"}\n{\"t\":9,\"e\":\"left\",\"level\":4,\"how\":\"finished\",\"to\":0,\"credits\":true}\n")
-        XCTAssertEqual(credits.gameEnded(lastLevel: 7), Date(timeIntervalSince1970: 9))
+        XCTAssertEqual(credits.gameEnded(in: [7]), Date(timeIntervalSince1970: 9))
         XCTAssertEqual(credits.sessions, 1)   // a journal that begins in the middle
     }
 
@@ -263,6 +263,41 @@ final class InfoTests: XCTestCase {
         rows = LevelRow.rows(levels: levels, map: LevelMap(exits: [1: [2], 2: [3], 3: [99], 4: [99]]), progress: GameProgress.parse(home),
                              saves: [], completed: false)
         XCTAssertEqual(rows.map(\.state), [.notReached, .notReached, .notReached, .reached])
+    }
+
+    /// A finish to the title ends the game only in a level that leads to no other one.
+    func testWhereAGameEnds() {
+        func finished(_ level: Int, _ last: Int, credits: Bool = false) -> GameProgress {
+            GameProgress.parse("{\"t\":1,\"e\":\"session\",\"last_level\":\(last)}\n{\"t\":2,\"e\":\"level\",\"level\":\(level),\"name\":\"x\",\"how\":\"load\"}\n{\"t\":9,\"e\":\"left\",\"level\":\(level),\"how\":\"finished\",\"to\":0\(credits ? ",\"credits\":true" : "")}\n")
+        }
+        func end(_ level: Int, _ levels: [EngineInfo.Level], _ map: LevelMap?, credits: Bool = false) -> Double? {
+            let progress = finished(level, levels.last { $0.present }!.index, credits: credits)
+            return progress.gameEnded(in: progress.ends(levels: levels, map: map))?.timeIntervalSince1970
+        }
+        // The Quest of Gold: the pits of level 8 lead to the title, the game ends in 31.
+        XCTAssertNil(end(8, goldLevels, Self.gold))
+        XCTAssertEqual(end(31, goldLevels, Self.gold), 9)
+        // An end before the script's last level (a training house, a bonus level behind it); the last level's own
+        // finish to the title is a fall then.
+        let levels = (1...4).map { level($0, "L\($0)") }
+        let house = LevelMap(exits: [1: [2], 2: [3], 3: [99], 4: [2, 99]])
+        XCTAssertEqual(end(3, levels, house), 9)
+        XCTAssertNil(end(4, levels, house))
+        XCTAssertNil(end(3, levels, nil))                    // without the map only the script's last level counts
+        XCTAssertEqual(end(4, levels, nil), 9)
+        XCTAssertEqual(end(1, levels, house, credits: true), 9)     // the credits are an end anywhere
+        // The last level has a way back: no level is without a way on, and the script's last one it is.
+        let back = LevelMap(exits: [1: [2], 2: [3], 3: [4], 4: [3, 24]])
+        XCTAssertEqual(end(4, levels, back), 9)
+        XCTAssertNil(end(2, levels, back))
+        // A level that was not read is no end; one that only begins itself again is.
+        XCTAssertNil(end(2, levels, LevelMap(exits: [1: [2], 3: [4], 4: [99]])))
+        XCTAssertEqual(end(1, [level(1, "One")], LevelMap(exits: [1: [1]])), 9)
+        // The row of the level it ended in, and those behind it.
+        let rows = LevelRow.rows(levels: levels, map: house, progress: finished(3, 4), saves: [], completed: false)
+        XCTAssertEqual(rows.map(\.state), [.passed, .passed, .completed, .notReached])
+        XCTAssertEqual(finished(3, 4).lastTitleFinish, Date(timeIntervalSince1970: 9))
+        XCTAssertNil(GameProgress().lastTitleFinish)
     }
 
     func testTheExitsOfALevel() throws {

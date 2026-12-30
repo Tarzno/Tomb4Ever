@@ -95,7 +95,8 @@ extension AppModel {
     func adoptJournalCompletions() -> Bool {
         var changed = false
         for game in games {
-            guard let ended = game.progress.gameEnded(lastLevel: game.progress.lastLevel)?.wholeSeconds,
+            // Which levels it can end in is known with its map: a game whose map is still to be read waits.
+            guard !wantsMap(game), let ended = game.ended?.wholeSeconds,
                   ended > (game.entry.completionSeen ?? .distantPast) else { continue }
             library.update(game.id) {
                 $0.completed = true

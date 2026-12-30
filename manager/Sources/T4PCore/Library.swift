@@ -22,7 +22,7 @@ public struct LibraryEntry: Codable, Identifiable, Equatable {
     public var trle: TRLELevel?
     /// The moment of the game's end in the engine's journal that the "completed" mark was last set
     /// from. A later end sets the mark again; the same one does not, so the player can take a mark
-    /// off that the journal gave.
+    /// off that the journal gave (taking it off sets this to the last finish that led to the title).
     public var completionSeen: Date?
 
     public init(id: UUID = UUID(), path: String, title: String, added: Date = Date(),
@@ -75,7 +75,7 @@ public struct LibraryGame: Identifiable, Equatable {
     public var progress = GameProgress()
     /// The game's levels as the engine last read them (`LevelCache`); nil until it has.
     public var levels: [EngineInfo.Level]?
-    /// Which of them leads to which (`LevelCache`); nil until it was read - of a game in progress only.
+    /// Which of them leads to which (`LevelCache`); nil until it was read (`AppModel.wantsMap`).
     public var map: LevelMap?
 
     /// Reads the names in the savegames' headers again in the game's own code page.
@@ -107,6 +107,9 @@ public struct LibraryGame: Identifiable, Equatable {
     public var levelRows: [LevelRow]? {
         levels.map { LevelRow.rows(levels: $0, map: map, progress: progress, saves: saves, completed: entry.completed) }
     }
+
+    /// When the game was played to its end, by its journal.
+    public var ended: Date? { progress.gameEnded(in: progress.ends(levels: levels, map: map)) }
 
     /// How much of the game lies behind the player, 0 to 1: the share of its levels that were finished or
     /// passed. It counts what was ever reached - the journal forgets nothing, and every savegame counts,

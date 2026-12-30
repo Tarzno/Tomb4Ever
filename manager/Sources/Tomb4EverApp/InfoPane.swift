@@ -142,7 +142,7 @@ struct ProgressSection: View {
     }
 
     private var completedText: String {
-        if let ended = game.progress.gameEnded(lastLevel: game.progress.lastLevel) {
+        if let ended = game.ended {
             return "Completed on \(ended.formatted(date: .abbreviated, time: .omitted))"
         }
         return "Completed"
