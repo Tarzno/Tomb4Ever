@@ -4,7 +4,7 @@ Tomb4Ever continues Tomb4Plus. Its own versions come first; below them stands wh
 
 # Tomb4Ever
 
-## Not released yet
+## 0.1.1 (not released yet)
 
 - Directions in the app's hints, and in answers from Claude, are those of the game's own compass. They were wrong in
   The Quest of Gold, Tomb Raider Redux, Tomb Raider - Biohazard, Movement at the Monastery, and Shadow of Darkness.
@@ -19,6 +19,8 @@ Tomb4Ever continues Tomb4Plus. Its own versions come first; below them stands wh
   is not all of the time spent in a level says "over."
 - The app marks a game as completed by itself also when it ends before the last level of its script, as Tomb Raider Redux
   and The Cherubim are Calling do. A completed mark that was taken off stays off.
+- The hints for The Cherubim are Calling come at once. The engine played the game's opening video to its end, unseen, each
+  time the app asked it about a level.
 - The engine's own documents ([README](README.md), [USING](USING.md), and this one) describe Tomb4Ever.
 - The player's guide: the HEAL cheat needs the "Cheats" option.
 

@@ -33,7 +33,7 @@ OUT="${OUT:A}"
 APP="$OUT/Tomb4Ever.app"
 ENGINE="${T4P_ENGINE:-$ROOT/Tomb4Plus/build/TOMB4/tomb4ever-cli}"
 ENGINE="${ENGINE:A}"
-VERSION="0.1.0"
+VERSION="0.1.1"
 MINIMUM="14.0"      # the oldest macOS: also in Package.swift and in Tomb4Plus/CMakeLists.txt; checked at the end
 
 [[ -x "$ENGINE" ]] || { print -u2 "no engine at $ENGINE - build it first"; exit 1; }

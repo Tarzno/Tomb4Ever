@@ -25,6 +25,7 @@ enum class VideoResult {
 	NO_FFMPEG,
 	FAILED,      // not one picture came out of the file, or the pictures stopped coming
 	QUIT,        // the window was closed meanwhile
+	UNSEEN,      // a run without a window (CONVERT=, FACTS=): not played
 };
 
 // Plays the file over the whole window and comes back when it is over. Game thread, outside a scene.

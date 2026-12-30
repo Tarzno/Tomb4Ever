@@ -18,6 +18,7 @@
 #include "platform.h"
 #include "winmain.h"
 #include "../tomb4/mod_config.h"
+#include "../tomb4/save_convert.h"
 
 #define STB_VORBIS_HEADER_ONLY // the implementation is in dxsound.cpp, with miniaudio's
 #include "extras/stb_vorbis.c"
@@ -526,6 +527,7 @@ const char *T4PVideoResultName(VideoResult result) {
 		case VideoResult::NO_FFMPEG: return "not played: no FFmpeg";
 		case VideoResult::FAILED: return "not played: FFmpeg gave no pictures";
 		case VideoResult::QUIT: return "cut off: the game ends";
+		case VideoResult::UNSEEN: return "not played: this run shows nothing";
 	}
 	return "";
 }
@@ -541,6 +543,11 @@ VideoResult T4PPlayVideo(const std::string &path, bool escape_skips) {
 #else
 
 VideoResult T4PPlayVideo(const std::string &path, bool escape_skips) {
+	// CONVERT= and FACTS= have no window: a game's opening video ran there to its end, unseen, before the
+	// level was read (log 1360).
+	if (T4PConvertRuns())
+		return VideoResult::UNSEEN;
+
 	const std::string &ffmpeg = T4PFFmpegPath();
 	if (ffmpeg.empty())
 		return VideoResult::NO_FFMPEG;
