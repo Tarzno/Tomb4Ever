@@ -1,5 +1,6 @@
 #include "../tomb4/pch.h"
 #include "trng/trng_flep_weapons.h"
+#include "flmtorch.h"
 #include "tomb4fx.h"
 #include "../specific/function_stubs.h"
 #include "draw.h"
@@ -2049,8 +2050,16 @@ void S_DrawSparks() {
 
 						if (NodeOffsets[sptr->NodeNumber].mesh_num < 0)
 							GetLaraJointPos(&pos, -NodeOffsets[sptr->NodeNumber].mesh_num);
-						else
+						else {
+							// A torch on the ground burns where it is drawn (FlameTorchDrawnPos).
+							const PHD_3DPOS placed = item->pos;
+
+							if (item->object_number == BURNING_TORCH_ITEM)
+								item->pos = FlameTorchDrawnPos(item);
+
 							GetJointAbsPosition(item, &pos, NodeOffsets[sptr->NodeNumber].mesh_num);
+							item->pos = placed;
+						}
 
 						NodeOffsets[sptr->NodeNumber].GotIt = 1;
 						NodeVectors[sptr->NodeNumber].x = pos.x;

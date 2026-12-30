@@ -19,6 +19,7 @@
 #include "control.h"
 #include "tomb4fx.h"
 #include "../tomb4/tomb4plus/t4plus_objects.h"
+#include "../specific/file.h"
 #include "trng/trng_kitten.h"
 #include "trng/trng_flep_patches.h"
 #include "trng/trng_script_parser.h"   // NG_STATIC_OCB_SCALE
@@ -303,6 +304,18 @@ void FlameTorchControl(int16_t item_number) {
 	if (GetCollidedObjects(item, 0, 1, itemlist, meshlist, 0)) {
 		mycoll.enable_baddie_push = true;
 
+		// A push that ends inside a wall puts the pushed thing back to `coll->old` (ItemPushLara, ItemPushLaraStatic).
+		// The record is Lara's own, so the exe (0x41FB34, 0x41FB65; 0x447632) sets a torch down where LARA stands, in
+		// mid-air and through walls. Here it goes back to where the torch itself was, and Lara's record is left alone.
+		const auto laras_old = mycoll.old;
+		static const bool as_the_exe = T4P_GETENV("T4P_DEBUG_TORCH_PUSH_EXE") != NULL;
+
+		if (!as_the_exe) {
+			mycoll.old.x = x;
+			mycoll.old.y = y;
+			mycoll.old.z = z;
+		}
+
 		if (itemlist[0]) {
 			if (!objects[itemlist[0]->object_number].intelligent)
 				ObjectCollision(int16_t(itemlist[0] - items), item, &mycoll);
@@ -332,6 +345,9 @@ void FlameTorchControl(int16_t item_number) {
 			ItemPushLaraStatic(item, box, &pos, &mycoll);
 		}
 
+		if (!as_the_exe)
+			mycoll.old = laras_old;
+
 		item->speed >>= 1;
 	}
 
@@ -345,4 +361,106 @@ void FlameTorchControl(int16_t item_number) {
 
 		TorchItem = item;
 	}
+}
+
+// Where a torch that has come to rest is DRAWN; its position, which the pickup, the savegame and the burning floors go
+// by, stays the exe's. The exe draws it level at that position, and the position is on the floor while the mesh reaches
+// below its origin (by 20 of its 56 units in most levels): a part of it is in the ground, and on a slope one end goes
+// straight into the hill. Here it lies on the ground with its lowest point and leans with the slope, as a thrown flare
+// rests on it (DrawFlareInAir). One that lies anywhere but on the floor - on a pedestal, in a holder - is left alone.
+PHD_3DPOS FlameTorchDrawnPos(ITEM_INFO* item) {
+	PHD_3DPOS drawn = item->pos;
+	static const bool as_the_exe = T4P_GETENV("T4P_DEBUG_TORCH_DRAW_EXE") != NULL;
+
+	if (as_the_exe || item->fallspeed || item->anim_number < 0 || item->anim_number >= num_anims)
+		return drawn;
+
+	const MESH_DATA* mesh = (MESH_DATA*)meshes[objects[BURNING_TORCH_ITEM].mesh_index];
+
+	if (!mesh || !mesh->Buffer || mesh->nVerts <= 0)
+		return drawn;
+
+	const int16_t* frame = GetBestFrame(item);
+	float low = -32768.0F, front = -32768.0F, rear = 32767.0F;
+
+	for (int32_t i = 0; i < mesh->nVerts; i++) {
+		low = fmaxf(low, mesh->Buffer[i].y);
+		front = fmaxf(front, mesh->Buffer[i].z);
+		rear = fminf(rear, mesh->Buffer[i].z);
+	}
+
+	low += frame[7];
+	front += frame[8];
+	rear += frame[8];
+
+	// GetHeight answers in globals too; whoever asked before this drawing still finds the own answer there.
+	int16_t* const was_trigger_index = trigger_index;
+	const int32_t was_height_type = height_type, was_tiltxoff = tiltxoff, was_tiltyoff = tiltyoff;
+	const int32_t was_on_object = OnObject, was_bridge_slide = NGBridgeSlide;
+	const float sin_yaw = (float)phd_sin(item->pos.y_rot) / (1 << W2V_SHIFT);
+	const float cos_yaw = (float)phd_cos(item->pos.y_rot) / (1 << W2V_SHIFT);
+
+	// The floor `along` in front of the torch's origin and `across` to its right, seen from the origin; nothing steeper
+	// than a thing can lie on: a wall, a step or an edge counts as level ground.
+	auto ground = [&](float along, float across) {
+		const int32_t x = item->pos.x_pos + (int32_t)(along * sin_yaw + across * cos_yaw);
+		const int32_t z = item->pos.z_pos + (int32_t)(along * cos_yaw - across * sin_yaw);
+		int16_t room_number = item->room_number;
+		FLOOR_INFO* floor = GetFloor(x, item->pos.y_pos - CLICK_SIZE, z, &room_number);
+		const int32_t height = GetHeight(floor, x, item->pos.y_pos - CLICK_SIZE, z);
+
+		if (height == NO_HEIGHT || fabsf((float)(height - item->pos.y_pos)) > fmaxf(fabsf(along), fabsf(across)) * 0.6F + 8.0F)
+			return 0.0F;
+
+		return (float)(height - item->pos.y_pos);
+	};
+
+	int16_t room_number = item->room_number;
+	FLOOR_INFO* floor = GetFloor(item->pos.x_pos, item->pos.y_pos - CLICK_SIZE, item->pos.z_pos, &room_number);
+	const int32_t under = GetHeight(floor, item->pos.x_pos, item->pos.y_pos - CLICK_SIZE, item->pos.z_pos);
+
+	if (under != NO_HEIGHT && abs(under - item->pos.y_pos) <= 8) {
+		float lift = low;
+
+		if (!item->speed && front - rear > 32.0F) {
+			const float ground_front = ground(front, 0.0F), ground_rear = ground(rear, 0.0F);
+			const float rise = (ground_front - ground_rear) / (front - rear);
+			const float roll = (ground(0.0F, 32.0F) - ground(0.0F, -32.0F)) / 64.0F;
+			float above = 0.0F;
+
+			// A ridge between the two ends carries it.
+			for (int32_t i = 1; i < 4; i++) {
+				const float along = rear + (front - rear) * i / 4;
+				above = fmaxf(above, ground_rear + rise * (along - rear) - ground(along, 0.0F));
+			}
+
+			drawn.x_rot = (int16_t)(-atanf(rise) * 32768.0F / (float)M_PI);
+			drawn.z_rot = (int16_t)(atanf(roll) * 32768.0F / (float)M_PI);
+			lift = low * sqrtf(1.0F + rise * rise + roll * roll) + above - (ground_rear - rise * rear);
+		}
+
+		drawn.y_pos -= (int32_t)ceilf(lift);
+	}
+
+	trigger_index = was_trigger_index;
+	height_type = was_height_type;
+	tiltxoff = was_tiltxoff;
+	tiltyoff = was_tiltyoff;
+	OnObject = was_on_object;
+	NGBridgeSlide = was_bridge_slide;
+
+	if (T4P_GETENV("T4P_DEBUG_TORCH_DRAWN"))
+		fprintf(stderr, "TORCHDRAWN: gc=%u item=%d pos=(%d,%d,%d) drawn y=%d x_rot=%.1f z_rot=%.1f mesh low=%.0f rear=%.0f front=%.0f\n",
+		        (uint32_t)GlobalCounter, (int32_t)(item - items), item->pos.x_pos, item->pos.y_pos, item->pos.z_pos, drawn.y_pos,
+		        drawn.x_rot * 360.0 / 65536, drawn.z_rot * 360.0 / 65536, low, rear, front);
+
+	return drawn;
+}
+
+void DrawFlameTorch(ITEM_INFO* item) {
+	const PHD_3DPOS placed = item->pos;
+
+	item->pos = FlameTorchDrawnPos(item);
+	DrawAnimatingItem(item);
+	item->pos = placed;
 }

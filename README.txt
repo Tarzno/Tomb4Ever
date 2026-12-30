@@ -1478,6 +1478,11 @@ In every game:
     next level has no torches at all, it stays behind where she left. Where a
     game cuts the way back for good, nothing of the old level is kept.
 
+  * A torch on the ground can be seen whole: it rests on the ground and leans
+    with a slope. In the original it is partly sunk in, on a slope sometimes
+    almost completely. A thrown torch that hits something drops down there; in
+    the original it can jump through the air to where Lara stands.
+
   * A medipack used while Lara is invulnerable keeps its effect.
 
   * Lara's holsters are filled again after she used the revolver or the uzis.

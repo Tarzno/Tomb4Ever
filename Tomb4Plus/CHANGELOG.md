@@ -11,6 +11,8 @@ Tomb4Ever continues Tomb4Plus. Its own versions come first; below them stands wh
 - `config.ini` is written only when a setting has changed, and never in place: a second game that starts at the same
   moment can no longer find it empty and put the standard settings into it. A setting the app takes out while a game
   runs stays out, and a file that cannot be read is left alone.
+- A torch that lies on the ground rests on it and leans with a slope; it was partly sunk in, as in the original. A thrown
+  torch that hits something no longer jumps to where Lara stands, an error of the original.
 - The engine's own documents ([README](README.md), [USING](USING.md), and this one) describe Tomb4Ever.
 - The player's guide: the HEAL cheat needs the "Cheats" option.
 
