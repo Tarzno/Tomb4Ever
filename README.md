@@ -191,12 +191,19 @@ swift run -c release --package-path manager tomb4ever-manifest "<game folder>"
 
 ## Something looks wrong?
 
-Have a look at section 15 of the [player's guide](README.txt) first: some oddities are what the level's author built.
-If it still looks wrong, please open an issue. Say which game and level it is and what you did, and attach a savegame
-from just before if you can. **Save Problem Report** in the game's **About** part packs the logs into one file for you;
-nothing is sent by itself.
+Tomb4Ever is a spare-time project, and the time for support is limited. The complete source code is here, so the
+quickest way to a fix is usually a direct one:
 
-Please do not attach the game itself. A link to its page on trle.net is enough.
+1. **Check the guide.** Some oddities are what the level's author built; section 15 of the
+   [player's guide](README.txt) describes them.
+2. **Let an AI model look into it.** Clone this repository and point a coding agent with a current frontier model at it.
+   Tomb4Ever itself was developed this way. The agent needs the name of the game and level, a description of what
+   happens, a savegame from just before, and the logs. **Save Problem Report** in the game's **About** part packs those
+   into one file; nothing is sent by itself. [Build it yourself](#build-it-yourself) explains how to try the result.
+3. **Share what turns out to be a real bug.** A pull request with a fix that was tried in the game helps most. An issue
+   is fine as well, ideally with the findings from step 2. A reply may take a while.
+
+Please do not attach the game itself; a link to its page on trle.net is enough.
 
 ## Under the hood
 

@@ -62,16 +62,17 @@ variable that turns a report on.
 
 ## Contributing
 
-Bug reports and changes for this engine are welcome in
-[Tomb4Ever's issues](https://github.com/Tarzno/Tomb4Ever/issues), also for games that are not on the list of tested
-ones. Two rules decide how a feature is built:
+The most helpful contribution is a [pull request](https://github.com/Tarzno/Tomb4Ever/pulls) with a fix that was tried
+in the game, also for games that are not on the list of tested ones. A coding agent with a current frontier model is a
+good way to get there. A real bug without a fix can go into the [issues](https://github.com/Tarzno/Tomb4Ever/issues);
+the time for support is limited, so a reply may take a while. Two rules decide how a feature is built:
 
 * **The original is the measure:** `tomb4.exe` as that game patched it, with the plugins it brings along. A guess that
   looks right in one game is often wrong in the next.
 * **An error of the original may be corrected, its design is followed.**
 
-So the most helpful report says what the original does: the game, the level, a savegame from just before, and if you
-can, a picture from Windows. Please do not attach the game itself.
+So a pull request or an issue should say what the original does, and name the game and the level. A savegame from just
+before helps, and so does a picture from Windows. Please do not attach the game itself.
 
 What concerns Tomb4Plus on Windows belongs [there](https://github.com/SaracenOne/Tomb4Plus).
 

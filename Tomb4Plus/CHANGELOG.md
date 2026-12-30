@@ -4,7 +4,9 @@ Tomb4Ever continues Tomb4Plus. Its own versions come first; below them stands wh
 
 # Tomb4Ever
 
-## 0.1.1 (not released yet)
+## [0.1.1](https://github.com/Tarzno/Tomb4Ever/releases/tag/v0.1.1) (December 30th 2026)
+
+Corrections and small improvements.
 
 - Directions in the app's hints, and in answers from Claude, are those of the game's own compass. They were wrong in
   The Quest of Gold, Tomb Raider Redux, Tomb Raider - Biohazard, Movement at the Monastery, and Shadow of Darkness.
