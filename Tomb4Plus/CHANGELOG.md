@@ -13,6 +13,10 @@ Tomb4Ever continues Tomb4Plus. Its own versions come first; below them stands wh
   runs stays out, and a file that cannot be read is left alone.
 - A torch that lies on the ground rests on it and leans with a slope; it was partly sunk in, as in the original. A thrown
   torch that hits something no longer jumps to where Lara stands, an error of the original.
+- The app's progress sign and its list of levels follow the way through the game instead of the order of its script. In
+  a game that is played in another order, like The Quest of Gold, far too many levels counted as completed. A level that
+  begins again after a mistake no longer counts as finished, and a level without its file is not counted. A time that
+  is not all of the time spent in a level says "over."
 - The engine's own documents ([README](README.md), [USING](USING.md), and this one) describe Tomb4Ever.
 - The player's guide: the HEAL cheat needs the "Cheats" option.
 

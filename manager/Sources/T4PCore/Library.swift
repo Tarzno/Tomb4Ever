@@ -75,6 +75,8 @@ public struct LibraryGame: Identifiable, Equatable {
     public var progress = GameProgress()
     /// The game's levels as the engine last read them (`LevelCache`); nil until it has.
     public var levels: [EngineInfo.Level]?
+    /// Which of them leads to which (`LevelCache`); nil until it was read - of a game in progress only.
+    public var map: LevelMap?
 
     /// Reads the names in the savegames' headers again in the game's own code page.
     public mutating func readSaveNames(codePage: Int) {
@@ -103,7 +105,7 @@ public struct LibraryGame: Identifiable, Equatable {
 
     /// The levels with what the journal and the savegames say about each; nil while the levels are not known.
     public var levelRows: [LevelRow]? {
-        levels.map { LevelRow.rows(levels: $0, progress: progress, saves: saves, completed: entry.completed) }
+        levels.map { LevelRow.rows(levels: $0, map: map, progress: progress, saves: saves, completed: entry.completed) }
     }
 
     /// How much of the game lies behind the player, 0 to 1: the share of its levels that were finished or

@@ -24,11 +24,18 @@ public struct GameProgress: Equatable {
     public struct Level: Equatable {
         /// How often the level was begun (a new game, a load, an arrival from another level).
         public var visits = 0
-        /// How often it was left by a level finish that led on to another level.
+        /// How often a new game was begun in it.
+        public var newGames = 0
+        /// How often it was left by a level finish that led on to another level. (One that leads into the same
+        /// level begins it again: some games punish a mistake that way.)
         public var finishes = 0
+        /// The levels those led to.
+        public var ledTo: Set<Int> = []
         /// How often a finish in it led to the title - the game's end in a last level, a fall in others.
         public var finishesToTitle = 0
         public var firstVisit: Date?
+        /// The first visit began with a savegame: the player had been here before the journal began.
+        public var firstByLoad = false
         public var lastVisit: Date?
         public var lastFinish: Date?
         /// Time with this level on screen, in seconds.
@@ -41,7 +48,8 @@ public struct GameProgress: Equatable {
     public var sessions = 0
     /// Time with the game open, in seconds - title screen and pauses included.
     public var seconds = 0
-    /// The last moment the journal knows of.
+    /// The first and the last moment the journal knows of.
+    public var began: Date?
     public var lastPlayed: Date?
     /// When the credits rolled last.
     public var credits: Date?
@@ -52,7 +60,7 @@ public struct GameProgress: Equatable {
 
     public static func == (a: GameProgress, b: GameProgress) -> Bool {
         a.levels == b.levels && a.sessions == b.sessions && a.seconds == b.seconds && a.lastPlayed == b.lastPlayed
-            && a.lastLevel == b.lastLevel
+            && a.lastLevel == b.lastLevel && a.began == b.began
             && a.credits == b.credits && a.titleFinishes.map(\.level) == b.titleFinishes.map(\.level)
             && a.titleFinishes.map(\.date) == b.titleFinishes.map(\.date)
     }
@@ -105,6 +113,7 @@ public struct GameProgress: Equatable {
         for line in text.split(whereSeparator: \.isNewline) {
             guard let event = try? decoder.decode(Event.self, from: Data(line.utf8)) else { continue }
             let date = Date(timeIntervalSince1970: event.t)
+            progress.began = progress.began ?? date
             switch event.e {
             case "session":
                 closeSession()   // the run before ended without a word
@@ -121,20 +130,25 @@ public struct GameProgress: Equatable {
                 levelStart = (index, event.t)
                 var level = progress.levels[index, default: Level()]
                 level.visits += 1
-                level.firstVisit = level.firstVisit ?? date
+                if event.how == "new" { level.newGames += 1 }
+                if level.firstVisit == nil {
+                    level.firstVisit = date
+                    level.firstByLoad = event.how == "load"
+                }
                 level.lastVisit = date
                 if let name = event.name { level.name = EngineText.decoded(name) }
                 progress.levels[index] = level
             case "left":
                 guard let index = event.level else { continue }
                 closeLevel(at: event.t)
-                if event.how == "finished" {
+                if event.how == "finished", event.to != index {
                     var level = progress.levels[index, default: Level()]
                     if (event.to ?? 0) == 0 {
                         level.finishesToTitle += 1
                         progress.titleFinishes.append((index, date))
                     } else {
                         level.finishes += 1
+                        level.ledTo.insert(event.to ?? 0)
                     }
                     level.lastFinish = date
                     progress.levels[index] = level
@@ -169,9 +183,11 @@ public struct LevelRow: Equatable, Identifiable {
     public enum State: Equatable {
         /// The journal saw it finished.
         case completed
-        /// No journal entry, but the player got past it (a save or a visit in a later level), or
-        /// marked the whole game as completed.
+        /// No journal entry, but it lies behind the player: by the ways through the game (`LevelMap`) from
+        /// where they have been, or because they marked the whole game as completed.
         case passed
+        /// The same by the script's numbers alone, for a game whose map could not be read: an estimate.
+        case guessed
         /// Begun (a visit or a save in it), not finished as far as anything tells.
         case reached
         case notReached
@@ -186,12 +202,16 @@ public struct LevelRow: Equatable, Identifiable {
     public var saves: Int
     /// Time spent in it by the journal, in seconds (0 = not known).
     public var seconds: Int
+    /// The player had been in it before the journal began: `seconds` is not all of their time in it.
+    public var playedBefore = false
 
     public var id: Int { index }
 
     /// The levels of a game with what the journal and the savegames say about each.
+    /// - `map`: which level leads to which; without it the script's numbers must do for the order of play.
     /// - `completed`: the player's own mark on the whole game.
-    public static func rows(levels: [EngineInfo.Level], progress: GameProgress, saves: [SaveGame], completed: Bool) -> [LevelRow] {
+    public static func rows(levels: [EngineInfo.Level], map: LevelMap? = nil, progress: GameProgress, saves: [SaveGame],
+                            completed: Bool) -> [LevelRow] {
         let playable = levels.filter { $0.file != nil }
         let last = progress.lastLevel ?? playable.last(where: \.present)?.index
         var rows = playable.map { level -> LevelRow in
@@ -218,45 +238,50 @@ public struct LevelRow: Equatable, Identifiable {
                 rows[i].state = .reached
             }
         }
-        // Everything before the furthest level the player got to was passed on the way there.
-        if let furthest = rows.lastIndex(where: { $0.state != .notReached }) {
-            for i in rows.indices where i < furthest && rows[i].state != .completed {
-                rows[i].state = .passed
+        for i in rows.indices { rows[i].playedBefore = progress.levels[rows[i].index]?.firstByLoad ?? false }
+
+        if let map {
+            let ways = LevelWays(map: map, levels: rows.filter(\.present).map(\.index), progress: progress)
+            let behind = ways.behind(Set(rows.filter { $0.state != .notReached }.map(\.index)))
+            for i in rows.indices where rows[i].state != .completed && behind.contains(rows[i].index) { rows[i].state = .passed }
+            // A level first seen by the journal after one that only it leads to: the player had been through it.
+            for i in rows.indices {
+                guard let first = progress.levels[rows[i].index]?.firstVisit else { continue }
+                let before = Set(progress.levels.filter { ($0.value.firstVisit ?? first) < first }.keys)
+                if !before.isEmpty, !ways.beyond(rows[i].index, of: before).isEmpty { rows[i].playedBefore = true }
             }
+        } else if let furthest = rows.lastIndex(where: { $0.state != .notReached }) {
+            for i in rows.indices where i < furthest && rows[i].present && rows[i].state != .completed { rows[i].state = .guessed }
         }
         if completed {
-            for i in rows.indices where rows[i].state == .reached { rows[i].state = .passed }
+            for i in rows.indices where rows[i].present && rows[i].state != .completed { rows[i].state = .passed }
         }
         return rows
     }
 }
 
 public extension Array where Element == LevelRow {
+    /// The levels that count: one without a level file cannot be played.
+    private var counted: [LevelRow] { filter { $0.present || $0.state != .notReached } }
+    private var done: Int { counted.filter { [.completed, .passed, .guessed].contains($0.state) }.count }
+    private var begun: Int { counted.filter { $0.state == .reached }.count }
+
     /// The share of the levels that lie behind the player, 0 to 1: a level finished or passed counts
     /// whole, a level begun counts half (nothing tells how far into it the player is).
     var share: Double {
-        guard !isEmpty else { return 0 }
-        let done = filter { $0.state == .completed || $0.state == .passed }.count
-        let begun = filter { $0.state == .reached }.count
-        return (Double(done) + 0.5 * Double(begun)) / Double(count)
+        counted.isEmpty ? 0 : (Double(done) + 0.5 * Double(begun)) / Double(counted.count)
     }
 
     /// "3 of 7 levels", for the sign in the game list.
     var shortSummary: String {
-        let done = filter { $0.state == .completed || $0.state == .passed }.count
-        let begun = filter { $0.state == .reached }.count
-        return "\(done) of \(count == 1 ? "1 level" : "\(count) levels") behind you" + (begun > 0 ? ", \(begun) begun" : "")
+        "\(done) of \(counted.count == 1 ? "1 level" : "\(counted.count) levels") behind you" + (begun > 0 ? ", \(begun) begun" : "")
     }
 
     /// "5 of 7 levels completed", "About 5 of 7 levels completed", "7 levels".
     var summary: String {
-        let total = count
-        let sure = filter { $0.state == .completed }.count
-        let guessed = filter { $0.state == .passed }.count
-        let levels = total == 1 ? "1 level" : "\(total) levels"
-        if total == 0 { return "No levels" }
-        if sure + guessed == 0 { return levels + (contains { $0.state == .reached } ? ", none completed yet" : "") }
-        if guessed == 0 { return "\(sure) of \(levels) completed" }
-        return "About \(sure + guessed) of \(levels) completed"
+        let levels = counted.count == 1 ? "1 level" : "\(counted.count) levels"
+        if counted.isEmpty { return "No levels" }
+        if done == 0 { return levels + (begun > 0 ? ", none completed yet" : "") }
+        return (contains { $0.state == .guessed } ? "About " : "") + "\(done) of \(levels) completed"
     }
 }

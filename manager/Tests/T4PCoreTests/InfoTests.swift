@@ -96,17 +96,17 @@ final class InfoTests: XCTestCase {
         XCTAssertEqual(rows.map(\.saves), [1, 0, 1, 0])
         XCTAssertEqual(rows.map(\.present), [true, true, true, false])
         XCTAssertEqual(rows.map(\.seconds), [300, 280, 0, 0])
-        XCTAssertEqual(rows.summary, "2 of 4 levels completed")
+        XCTAssertEqual(rows.summary, "2 of 3 levels completed")      // nobody can play the one without its file
     }
 
     func testLevelsBySavegamesAlone() {
         let levels = [level(1, "One"), level(2, "Two"), level(3, "Three"), level(4, "Four")]
         var rows = LevelRow.rows(levels: levels, progress: GameProgress(), saves: [save(3, "Three")], completed: false)
-        XCTAssertEqual(rows.map(\.state), [.passed, .passed, .reached, .notReached])
+        XCTAssertEqual(rows.map(\.state), [.guessed, .guessed, .reached, .notReached])
         XCTAssertEqual(rows.summary, "About 2 of 4 levels completed")
-        // The player's mark on the whole game: the level they stopped in counts too.
+        // The player's mark on the whole game: every level counts.
         rows = LevelRow.rows(levels: levels, progress: GameProgress(), saves: [save(3, "Three")], completed: true)
-        XCTAssertEqual(rows.map(\.state), [.passed, .passed, .passed, .notReached])
+        XCTAssertEqual(rows.map(\.state), [.passed, .passed, .passed, .passed])
         rows = LevelRow.rows(levels: levels, progress: GameProgress(), saves: [], completed: false)
         XCTAssertEqual(rows.summary, "4 levels")
         XCTAssertEqual(LevelRow.rows(levels: [level(1, "One")], progress: GameProgress(), saves: [save(1, "One")], completed: false).summary,
@@ -161,7 +161,133 @@ final class InfoTests: XCTestCase {
     func testTheJournalEndOfTheGameCompletesItsLastLevel() {
         let journal = "{\"t\":1,\"e\":\"session\",\"last_level\":2}\n{\"t\":2,\"e\":\"level\",\"level\":2,\"name\":\"Two\",\"how\":\"load\"}\n{\"t\":9,\"e\":\"left\",\"level\":2,\"how\":\"finished\",\"to\":0}\n"
         let rows = LevelRow.rows(levels: [level(1, "One"), level(2, "Two")], progress: GameProgress.parse(journal), saves: [], completed: false)
-        XCTAssertEqual(rows.map(\.state), [.passed, .completed])
+        XCTAssertEqual(rows.map(\.state), [.guessed, .completed])
+    }
+
+    // MARK: the map
+
+    /// The exits of The Quest of Gold: level 28 is played after 11, 5 to 7 are visited from 4, and 27 comes
+    /// before 26 and 20. A number that is no level of the game leads to the title.
+    static let gold = LevelMap(exits: [
+        1: [2], 2: [3], 3: [4], 4: [5, 6, 7, 8], 5: [4], 6: [4], 7: [4], 8: [9, 24, 37], 9: [10], 10: [11, 37], 11: [11, 28],
+        12: [13], 13: [14], 14: [15], 15: [16], 16: [16, 17], 17: [18], 18: [18, 19], 19: [27], 20: [21], 21: [22],
+        22: [23, 25, 29], 23: [17, 22], 25: [22, 31], 26: [20], 27: [26], 28: [12], 29: [22], 31: [31, 37]])
+
+    var goldLevels: [EngineInfo.Level] { (1...31).map { level($0, "L\($0)", present: $0 != 24 && $0 != 30) } }
+
+    func numbers(_ rows: [LevelRow], _ states: LevelRow.State...) -> [Int] { rows.filter { states.contains($0.state) }.map(\.index) }
+
+    func testTheWayThroughTheGameIsNotTheScriptsOrder() {
+        // The journal begins in level 5, which was begun long before.
+        let journal = """
+        {"t":1000,"e":"session","last_level":31}
+        {"t":1000,"e":"level","level":5,"name":"L5","how":"load"}
+        {"t":4000,"e":"left","level":5,"how":"finished","to":4}
+        {"t":4000,"e":"level","level":4,"name":"L4","how":"next"}
+        {"t":4300,"e":"left","level":4,"how":"finished","to":8}
+        {"t":4300,"e":"level","level":8,"name":"L8","how":"next"}
+        {"t":5000,"e":"left","level":8,"how":"finished","to":0}
+        {"t":5000,"e":"level","level":8,"name":"L8","how":"load"}
+        {"t":6000,"e":"left","level":8,"how":"finished","to":9}
+        {"t":6000,"e":"level","level":9,"name":"L9","how":"next"}
+        {"t":6100,"e":"left","level":9,"how":"finished","to":10}
+        {"t":6100,"e":"level","level":10,"name":"L10","how":"next"}
+        {"t":7000,"e":"left","level":10,"how":"finished","to":11}
+        {"t":7000,"e":"level","level":11,"name":"L11","how":"next"}
+        {"t":7500,"e":"left","level":11,"how":"finished","to":11}
+        {"t":7500,"e":"level","level":11,"name":"L11","how":"next"}
+
+        """
+        // Beginning level 11 again is no finish of it.
+        var rows = LevelRow.rows(levels: goldLevels, map: Self.gold, progress: GameProgress.parse(journal), saves: [], completed: false)
+        XCTAssertEqual(numbers(rows, .completed), [4, 5, 8, 9, 10])
+        XCTAssertEqual(numbers(rows, .passed), [1, 2, 3, 6, 7])         // the way here, and what no way leads back to
+        XCTAssertEqual(numbers(rows, .reached), [11])
+        XCTAssertEqual(rows.summary, "10 of 29 levels completed")
+
+        let onward = journal + """
+        {"t":8000,"e":"left","level":11,"how":"finished","to":28}
+        {"t":8000,"e":"level","level":28,"name":"L28","how":"next"}
+        {"t":9000,"e":"left","level":28,"how":"finished","to":12}
+        {"t":9000,"e":"level","level":12,"name":"L12","how":"next"}
+        {"t":9500,"e":"quit"}
+
+        """
+        let progress = GameProgress.parse(onward)
+        rows = LevelRow.rows(levels: goldLevels, map: Self.gold, progress: progress, saves: [save(1, "L12")], completed: false)
+        XCTAssertEqual(numbers(rows, .completed), [4, 5, 8, 9, 10, 11, 28])
+        XCTAssertEqual(numbers(rows, .passed), [1, 2, 3, 6, 7])
+        XCTAssertEqual(numbers(rows, .reached), [12])
+        XCTAssertEqual(rows.share, 12.5 / 29)
+        XCTAssertEqual(rows.shortSummary, "12 of 29 levels behind you, 1 begun")
+        // The time in levels 5 and 4 began before the journal: 5 came from a savegame, and only 4 leads to 5.
+        XCTAssertEqual(rows.filter(\.playedBefore).map(\.index), [4, 5])
+        XCTAssertEqual(progress.began, Date(timeIntervalSince1970: 1000))
+        // Without the map the script's order says 28, as an estimate.
+        XCTAssertEqual(LevelRow.rows(levels: goldLevels, progress: progress, saves: [], completed: false).summary, "About 27 of 29 levels completed")
+    }
+
+    func testLevelsToChooseFromAreNotBehindBeforeTheWayIsLeft() {
+        // A savegame in 6, one of three levels around 4: nothing says that 5 was played.
+        var rows = LevelRow.rows(levels: goldLevels, map: Self.gold, progress: GameProgress(), saves: [save(1, "L6")], completed: false)
+        XCTAssertEqual(numbers(rows, .passed), [1, 2, 3, 4])
+        XCTAssertEqual(numbers(rows, .reached), [6])
+        XCTAssertTrue(rows.allSatisfy { !$0.playedBefore })
+        // The mark on the whole game: all but what cannot be played.
+        rows = LevelRow.rows(levels: goldLevels, map: Self.gold, progress: GameProgress(), saves: [save(1, "L6")], completed: true)
+        XCTAssertEqual(numbers(rows, .notReached), [24, 30])
+        XCTAssertEqual(rows.share, 1)
+        // Nothing played, nothing behind.
+        rows = LevelRow.rows(levels: goldLevels, map: Self.gold, progress: GameProgress(), saves: [], completed: false)
+        XCTAssertEqual(rows.share, 0)
+    }
+
+    func testExitsTheMapDoesNotSee() {
+        // No level tells its exit (a plugin ends them): the script's order it is.
+        let levels = (1...4).map { level($0, "L\($0)") }
+        var rows = LevelRow.rows(levels: levels, map: LevelMap(exits: [1: [], 2: [], 3: [], 4: [99]]), progress: GameProgress(),
+                                 saves: [save(1, "L3")], completed: false)
+        XCTAssertEqual(rows.map(\.state), [.passed, .passed, .reached, .notReached])
+        // The last level of the way tells none, and the next number has its place elsewhere: no way from 3 to 4.
+        let side = LevelMap(exits: [1: [2, 4], 2: [3], 3: [], 4: [1]])
+        rows = LevelRow.rows(levels: levels, map: side, progress: GameProgress(), saves: [save(1, "L3")], completed: false)
+        XCTAssertEqual(rows.map(\.state), [.passed, .passed, .reached, .passed])
+        // An exit only the journal saw.
+        let journal = "{\"t\":1,\"e\":\"level\",\"level\":1,\"name\":\"L1\",\"how\":\"new\"}\n{\"t\":2,\"e\":\"left\",\"level\":1,\"how\":\"finished\",\"to\":4}\n{\"t\":2,\"e\":\"level\",\"level\":4,\"name\":\"L4\",\"how\":\"next\"}\n"
+        rows = LevelRow.rows(levels: levels, map: LevelMap(exits: [1: [2], 2: [3], 3: [4], 4: [99]]), progress: GameProgress.parse(journal),
+                             saves: [], completed: false)
+        XCTAssertEqual(numbers(rows, .completed), [1])
+        XCTAssertEqual(numbers(rows, .reached), [4])
+        // A level begun from the title screen (a training house at the end of the script) says nothing of the others.
+        let home = "{\"t\":1,\"e\":\"level\",\"level\":4,\"name\":\"L4\",\"how\":\"new\"}\n"
+        rows = LevelRow.rows(levels: levels, map: LevelMap(exits: [1: [2], 2: [3], 3: [99], 4: [99]]), progress: GameProgress.parse(home),
+                             saves: [], completed: false)
+        XCTAssertEqual(rows.map(\.state), [.notReached, .notReached, .notReached, .reached])
+    }
+
+    func testTheExitsOfALevel() throws {
+        let answer = #"""
+        T4P_FACTS: {"facts":1,"slot":-1,"level":3,"name":"x","known":false,"here":false,"trng":true,"rooms":[],"items":[],
+        "triggers":[{"room":0,"type":0,"setup":0,"do":[[0,28],[7,5]],"on":[[1,1,0]]},{"room":1,"type":0,"setup":0,"do":[[9,82,775],[9,83,9]],"on":[[1,1,0]]},
+        {"room":1,"type":0,"setup":0,"do":[[9,4]],"on":[[2,1,0]]}],
+        "groups":{"1":[[0,8192,82,258,-1],[0,20480,82,11,-1],[3,8192,82,12,-1]]}}
+        """#.replacingOccurrences(of: "\n", with: "")
+        XCTAssertEqual(LevelMap.exits(of: try LevelFacts.parse(output: Data(answer.utf8))), [2, 4, 5, 7])
+    }
+
+    func testTheMapIsKeptWithTheLevels() throws {
+        let game = try write("x", "Game/SCRIPT.DAT").deletingLastPathComponent(), found = try GameFolder.resolve(game)
+        var cache = LevelCache()
+        let map = LevelMap(exits: [1: [2, 99], 2: []])
+        XCTAssertFalse(cache.keepMap(map, of: found))                    // no levels known, no map
+        _ = cache.keep([level(1, "One"), level(2, "Two")], of: found)
+        XCTAssertTrue(cache.keepMap(map, of: found))
+        XCTAssertFalse(cache.keep([level(1, "One"), level(2, "Two")], of: found))    // the same levels read again leave it
+        let root = DataRoot(url: scratch.appendingPathComponent("root"))
+        cache.write(root: root)
+        XCTAssertEqual(LevelCache.read(root: root).map(of: found), map)
+        XCTAssertTrue(cache.keep([level(1, "One")], of: found))          // other levels do not
+        XCTAssertNil(cache.map(of: found))
     }
 
     func testEngineText() {

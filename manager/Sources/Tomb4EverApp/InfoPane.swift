@@ -107,8 +107,15 @@ struct ProgressSection: View {
                     Text("The game's script names no level.").foregroundStyle(.secondary)
                 }
                 ForEach(rows) { LevelRowView(row: $0) }
-                if rows.contains(where: { $0.state == .passed }) {
-                    Text("A gray check is an estimate: your savegames show that you got past the level, but the game did not report it finished.")
+                if let began = game.progress.began, rows.contains(where: \.showsPartOfTheTime) {
+                    Text("“over”: you had played the level before the game began to note your progress, on \(began.formatted(date: .abbreviated, time: .omitted)). The time before that is not known.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 4)
+                }
+                if rows.contains(where: { $0.state == .guessed }) {
+                    Text("A gray check is an estimate: you have been in a level that comes later in the game's list.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -157,6 +164,11 @@ struct ProgressSection: View {
     }
 }
 
+private extension LevelRow {
+    /// Its time is shown, and is not all of it.
+    var showsPartOfTheTime: Bool { playedBefore && seconds >= 60 }
+}
+
 struct LevelRowView: View {
     let row: LevelRow
 
@@ -167,7 +179,8 @@ struct LevelRowView: View {
                 .lineLimit(2)
             Spacer(minLength: 6)
             if row.seconds >= 60 {
-                Text(durationText(row.seconds)).foregroundStyle(.secondary).font(.callout).monospacedDigit()
+                Text((row.showsPartOfTheTime ? "over " : "") + durationText(row.seconds))
+                    .foregroundStyle(.secondary).font(.callout).monospacedDigit()
             }
             if row.saves > 0 {
                 Label("\(row.saves)", systemImage: "square.and.arrow.down")
@@ -187,7 +200,9 @@ struct LevelRowView: View {
             case .completed:
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).help("Finished")
             case .passed:
-                Image(systemName: "checkmark.circle").foregroundStyle(.secondary).help("Passed, by your savegames")
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).help("Behind you, by the way the game takes")
+            case .guessed:
+                Image(systemName: "checkmark.circle").foregroundStyle(.secondary).help("Behind you, by the order of the game's list")
             case .reached:
                 Image(systemName: "circle.lefthalf.filled").foregroundStyle(.secondary).help("Begun")
             case .notReached:

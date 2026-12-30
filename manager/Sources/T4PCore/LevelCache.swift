@@ -10,11 +10,14 @@ public struct LevelCache: Codable, Equatable {
         public var levels: [EngineInfo.Level]
         /// `EngineInfo.codePage`.
         public var codePage: Int?
+        /// Which level leads to which; nil until it was asked for (`keepMap`).
+        public var map: LevelMap?
 
-        public init(stamp: Date, levels: [EngineInfo.Level], codePage: Int? = nil) {
+        public init(stamp: Date, levels: [EngineInfo.Level], codePage: Int? = nil, map: LevelMap? = nil) {
             self.stamp = stamp
             self.levels = levels
             self.codePage = codePage
+            self.map = map
         }
     }
 
@@ -60,9 +63,23 @@ public struct LevelCache: Codable, Equatable {
     /// True when the cache changed.
     public mutating func keep(_ levels: [EngineInfo.Level], codePage: Int? = nil, of folder: GameFolder) -> Bool {
         guard let stamp = Self.stamp(of: folder) else { return false }
-        let item = Item(stamp: stamp, levels: levels, codePage: codePage)
+        var item = Item(stamp: stamp, levels: levels, codePage: codePage)
+        if let old = games[folder.root.path], old.stamp == stamp, old.levels == levels { item.map = old.map }
         if games[folder.root.path] == item { return false }
         games[folder.root.path] = item
+        return true
+    }
+
+    /// The map kept with those levels.
+    public func map(of folder: GameFolder) -> LevelMap? {
+        guard let item = games[folder.root.path], item.stamp == Self.stamp(of: folder) else { return nil }
+        return item.map
+    }
+
+    /// Keeps the map of a game whose levels are known. True when the cache changed.
+    public mutating func keepMap(_ map: LevelMap, of folder: GameFolder) -> Bool {
+        guard levels(of: folder) != nil, games[folder.root.path]?.map != map else { return false }
+        games[folder.root.path]?.map = map
         return true
     }
 }

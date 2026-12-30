@@ -4,7 +4,7 @@ import Foundation
 /// script's levels with whether each file is there, and the plugins. The manager asks the engine
 /// instead of reading `SCRIPT.DAT` a second way - what this says is what a start will find.
 public struct EngineInfo: Decodable, Equatable {
-    public struct Level: Codable, Equatable {
+    public struct Level: Codable, Equatable, Sendable {
         public var index: Int
         public var name: String
         public var file: String?

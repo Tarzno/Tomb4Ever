@@ -424,6 +424,7 @@ final class AppModel: ObservableObject {
     private var readingLevels = false
     /// Folders the engine could not answer for: not asked again in this run of the app.
     private var levelsFailed: Set<String> = []
+    private var mapsFailed: Set<String> = []
     private var run: EngineRun?
     private var stopRequested = false
     private var runningName = ""
@@ -504,6 +505,7 @@ final class AppModel: ObservableObject {
             var game = game
             if let folder = game.folder {
                 game.levels = levelCache.levels(of: folder)
+                game.map = levelCache.map(of: folder)
                 game.readSaveNames(codePage: levelCache.codePage(of: folder))
             }
             return game
@@ -525,7 +527,10 @@ final class AppModel: ObservableObject {
             guard game.levels == nil, let folder = game.folder, folder.hasManifest, !levelsFailed.contains(folder.root.path) else { return nil }
             return folder
         }
-        guard !wanted.isEmpty else { return }
+        guard !wanted.isEmpty else {
+            readMissingMaps()
+            return
+        }
         readingLevels = true
         DispatchQueue.global(qos: .utility).async {
             var read: [(GameFolder, EngineInfo?)] = []
@@ -542,6 +547,35 @@ final class AppModel: ObservableObject {
                         self.levelCache.write(root: self.root)
                         self.games = self.readGames()
                     }
+                    self.readMissingMaps()
+                }
+            }
+        }
+    }
+
+    /// Asks the engine for the map (`LevelMap`) of every game in progress whose map is not known yet: only there
+    /// the order of play decides what is shown. Once per game, some seconds; not while a game runs.
+    func readMissingMaps() {
+        guard let engine, !readingLevels, !isRunning else { return }
+        let wanted = games.compactMap { game -> (GameFolder, [EngineInfo.Level])? in
+            guard game.status == .inProgress, game.map == nil, let levels = game.levels, let folder = game.folder,
+                  !mapsFailed.contains(folder.root.path) else { return nil }
+            return (folder, levels)
+        }
+        guard let (folder, levels) = wanted.first else { return }
+        readingLevels = true
+        DispatchQueue.global(qos: .utility).async {
+            let map = LevelMap.read(folder, levels: levels, install: engine)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.readingLevels = false
+                    if let map, self.levelCache.keepMap(map, of: folder) {
+                        self.levelCache.write(root: self.root)
+                        self.games = self.readGames()
+                    } else {
+                        self.mapsFailed.insert(folder.root.path)
+                    }
+                    self.readMissingLevels()   // the next game
                 }
             }
         }

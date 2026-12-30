@@ -91,7 +91,7 @@ extension AppModel {
     /// The levels the pane offers: those the player has got to - or all, for the asking (a name can tell something).
     func hintLevels(_ game: LibraryGame) -> [LevelRow] {
         // A game that was not looked at since the app was started: its levels as they were read before.
-        let rows = levelRows(game) ?? game.levels.map { LevelRow.rows(levels: $0, progress: game.progress, saves: game.saves, completed: game.entry.completed) }
+        let rows = levelRows(game) ?? game.levelRows
         return (rows ?? []).filter { $0.present && !Walkthrough.isScene($0.name) }
     }
 

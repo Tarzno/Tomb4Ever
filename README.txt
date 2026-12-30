@@ -276,11 +276,17 @@ To the right of the savegames the app tells about the game, in five parts:
 
   * Progress. Whether you have completed the game, how many of its levels,
     when you last played, and every level with its sign: a green check for a
-    level you finished, a half circle for one you have begun, an empty circle
-    for one you have not reached. A gray check is an estimate: your savegames
-    show that you got past the level, but the game did not report it finished
-    (with savegames imported from Windows, for example). The count then says
-    "About."
+    level that lies behind you, a half circle for one you have begun, an empty
+    circle for one you have not reached. The list has the order of the game's
+    script; some games are played in another order. What lies behind you, the
+    app takes from what the game noted while you played, and from which level
+    leads to which. A level you were free to leave out counts as behind you
+    once no way leads back to it. Should the app be unable to read the ways, a
+    gray check marks an estimate by the order of the list, and the count says
+    "About." A level with a warning sign has no level file and is not counted.
+    The time beside a level is the time you have spent in it. "over" means
+    that you had played it before the game began to note your progress (with
+    savegames imported from Windows, for example): that time is not known.
     The game gets its green check by itself when its last level ends at the
     title screen or the credits roll. Some games end in another way: check
     "Completed" yourself. You can uncheck it again at any time.

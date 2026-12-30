@@ -87,7 +87,7 @@ extension AppModel {
     /// The levels of a game with what the journal and the savegames say about each.
     func levelRows(_ game: LibraryGame) -> [LevelRow]? {
         guard let levels = info[game.id]?.levels else { return nil }
-        return LevelRow.rows(levels: levels, progress: game.progress, saves: game.saves, completed: game.entry.completed)
+        return LevelRow.rows(levels: levels, map: game.map, progress: game.progress, saves: game.saves, completed: game.entry.completed)
     }
 
     /// Sets the "completed" mark of every game whose journal shows an end the mark was not yet set

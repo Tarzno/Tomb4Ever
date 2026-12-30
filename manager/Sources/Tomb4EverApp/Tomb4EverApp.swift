@@ -260,7 +260,7 @@ enum WindowSnapshot {
         if let rows = model.levelRows(game) {
             print("MANAGER_INFO: levels \(rows.summary)")
             for row in rows {
-                print("MANAGER_LEVEL: \(row.index) | \(row.name) | \(row.state) | saves \(row.saves) | seconds \(row.seconds)\(row.present ? "" : " | FILE MISSING")")
+                print("MANAGER_LEVEL: \(row.index) | \(row.name) | \(row.state) | saves \(row.saves) | seconds \(row.seconds)\(row.playedBefore ? " and before" : "")\(row.present ? "" : " | FILE MISSING")")
             }
         } else {
             print("MANAGER_INFO: levels not read | \(info?.levelsProblem ?? "-")")
